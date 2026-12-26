@@ -3,6 +3,7 @@ import { cacheLife } from "next/cache";
 export type BroadcastMetadata = {
   title: string;
   description: string;
+  status: "scheduled" | "live" | "ended" | "expired";
   thumbnailUrl: string | null;
 };
 
@@ -49,6 +50,7 @@ export async function getBroadcastMetadata(
   const broadcast = await convexQuery<{
     title: string;
     description: string;
+    status: "scheduled" | "live" | "ended" | "expired";
     thumbnailUrl?: string;
   }>("broadcasts:getByCode", { code });
 
@@ -61,6 +63,7 @@ export async function getBroadcastMetadata(
   return {
     title: broadcast.title,
     description: broadcast.description,
+    status: broadcast.status,
     thumbnailUrl: thumbnailUrl ?? null,
   };
 }

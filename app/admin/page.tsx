@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { ConvexProvider, ConvexReactClient, useMutation, useQuery } from "convex/react";
+import { useAuthActions } from "@convex-dev/auth/react";
+import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import {
   Check,
   Copy,
@@ -10,7 +11,6 @@ import {
   EyeOff,
   Heart,
   Image as ImageIcon,
-  Lock,
   LogOut,
   MessageSquare,
   Plus,
@@ -21,6 +21,7 @@ import {
   Users,
 } from "lucide-react";
 import AudioStudio from "@/components/admin/AudioStudio";
+import OffAirPlaylist from "@/components/admin/OffAirPlaylist";
 import { api } from "@/convex/_generated/api";
 import type { Doc } from "@/convex/_generated/dataModel";
 import {
@@ -35,7 +36,6 @@ import {
   type Visibility,
 } from "@/lib/admin-constants";
 
-const SESSION_KEY = "webradio_admin_passcode";
 type NoticeKind = "error" | "success" | "info";
 
 type AnalyticsData = {
@@ -60,17 +60,7 @@ type SaveSettingsArgs = {
 
 export default function AdminPage() {
   const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
-  const [client, setClient] = useState<ConvexReactClient | null>(null);
-
-  useEffect(() => {
-    if (!convexUrl) return;
-    const convex = new ConvexReactClient(convexUrl);
-    queueMicrotask(() => setClient(convex));
-    return () => {
-      setClient(null);
-      void convex.close();
-    };
-  }, [convexUrl]);
+  const { isLoading, isAuthenticated } = useConvexAuth();
 
   if (!convexUrl) {
     return (
@@ -87,7 +77,7 @@ export default function AdminPage() {
     );
   }
 
-  if (!client) {
+  if (isLoading) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-[#0D0F0E] text-[#9BA5A0]">
         Loading studio…
@@ -95,62 +85,28 @@ export default function AdminPage() {
     );
   }
 
-  return (
-    <ConvexProvider client={client}>
-      <PasscodeGate />
-    </ConvexProvider>
-  );
+  if (!isAuthenticated) {
+    return <GoogleSignInCard />;
+  }
+
+  return <AdminStudio />;
 }
 
-function PasscodeGate() {
-  const [passcode, setPasscode] = useState("");
-  const [unlocked, setUnlocked] = useState(false);
-  const [checking, setChecking] = useState(false);
+function GoogleSignInCard() {
+  const { signIn } = useAuthActions();
+  const [signingIn, setSigningIn] = useState(false);
   const [error, setError] = useState("");
 
-  const verify = useCallback(async (candidate: string): Promise<boolean> => {
-    setChecking(true);
+  const handleGoogleSignIn = async () => {
+    setSigningIn(true);
     setError("");
     try {
-      const res = await fetch("/api/admin/auth", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ passcode: candidate }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setError(data.error || "Invalid passcode");
-        return false;
-      }
-      sessionStorage.setItem(SESSION_KEY, candidate);
-      setPasscode(candidate);
-      setUnlocked(true);
-      return true;
-    } catch {
-      setError("Could not reach the verification endpoint");
-      return false;
-    } finally {
-      setChecking(false);
+      await signIn("google", { redirectTo: "/admin" });
+    } catch (err) {
+      setError((err as Error).message || "Could not start Google sign-in");
+      setSigningIn(false);
     }
-  }, []);
-
-  useEffect(() => {
-    const saved = sessionStorage.getItem(SESSION_KEY);
-    if (saved) {
-      queueMicrotask(() => void verify(saved));
-    }
-  }, [verify]);
-
-  const lock = () => {
-    sessionStorage.removeItem(SESSION_KEY);
-    setPasscode("");
-    setUnlocked(false);
-    setError("");
   };
-
-  if (unlocked) {
-    return <AdminStudio passcode={passcode} onLock={lock} />;
-  }
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-[#0D0F0E] p-5">
@@ -168,49 +124,34 @@ function PasscodeGate() {
               </p>
             </div>
           </div>
-          <p className="mt-6 text-sm text-[#A6AFAB]">
-            Enter the admin passcode to schedule broadcasts, mix live audio, and view analytics.
+          <p className="mt-6 text-sm leading-relaxed text-[#A6AFAB]">
+            Sign in with Google to create your own broadcasts, stream live audio, and manage
+            21-day replays. Listeners never need an account.
           </p>
-          <form
-            className="mt-5 space-y-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (passcode) void verify(passcode);
-            }}
+          {error && <p className="mt-4 text-sm text-red-400">{error}</p>}
+          <button
+            type="button"
+            disabled={signingIn}
+            onClick={() => void handleGoogleSignIn()}
+            className={PRIMARY_BUTTON + " mt-6 w-full py-3"}
           >
-            <div>
-              <label className={LABEL_CLASS} htmlFor="admin-passcode">
-                Passcode
-              </label>
-              <div className="relative">
-                <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7F8B86]" />
-                <input
-                  id="admin-passcode"
-                  type="password"
-                  autoComplete="current-password"
-                  value={passcode}
-                  onChange={(e) => setPasscode(e.target.value)}
-                  placeholder="ADMIN_PASSCODE"
-                  className={INPUT_CLASS + " pl-10"}
-                />
-              </div>
-            </div>
-            {error && <p className="text-sm text-red-400">{error}</p>}
-            <button
-              type="submit"
-              disabled={checking || !passcode}
-              className={PRIMARY_BUTTON + " w-full"}
-            >
-              {checking ? "Verifying…" : "Unlock Studio"}
-            </button>
-          </form>
+            <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="currentColor"
+                d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27c3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10c5.35 0 9.25-3.67 9.25-9.09c0-1.15-.15-1.81-.15-1.81Z"
+              />
+            </svg>
+            {signingIn ? "Redirecting to Google…" : "Sign in with Google"}
+          </button>
         </div>
       </div>
     </main>
   );
 }
 
-function AdminStudio({ passcode, onLock }: { passcode: string; onLock: () => void }) {
+function AdminStudio() {
+  const { signOut } = useAuthActions();
+  const viewer = useQuery(api.users.viewer);
   const broadcasts = useQuery(api.broadcasts.list);
   const updateSettings = useMutation(api.broadcasts.updateSettings);
   const updateVisibility = useMutation(api.broadcasts.updateVisibility);
@@ -283,9 +224,34 @@ function AdminStudio({ passcode, onLock }: { passcode: string; onLock: () => voi
               </p>
             </div>
           </div>
-          <button type="button" onClick={onLock} className={SECONDARY_BUTTON}>
-            <LogOut className="h-4 w-4" /> Lock
-          </button>
+          <div className="flex items-center gap-3">
+            {viewer && (
+              <div className="flex items-center gap-2.5 rounded-lg border border-[#242A27] bg-[#141816] px-2.5 py-1.5">
+                {viewer.image ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={viewer.image}
+                    alt={viewer.name || "Broadcaster"}
+                    className="h-6 w-6 rounded-full object-cover"
+                  />
+                ) : (
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#0A08AB] text-xs font-semibold text-white">
+                    {(viewer.name || viewer.email || "B").charAt(0).toUpperCase()}
+                  </span>
+                )}
+                <span className="hidden max-w-[160px] truncate text-xs font-medium text-[#D6DEDA] sm:inline">
+                  {viewer.name || viewer.email || "Broadcaster"}
+                </span>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => void signOut()}
+              className={SECONDARY_BUTTON}
+            >
+              <LogOut className="h-4 w-4" /> Sign out
+            </button>
+          </div>
         </div>
       </header>
 
@@ -486,9 +452,14 @@ function AdminStudio({ passcode, onLock }: { passcode: string; onLock: () => voi
                 <AudioStudio
                   key={selected.code}
                   broadcast={selected}
-                  passcode={passcode}
                   onNotice={showNotice}
                   onLiveChanged={setLiveCode}
+                />
+
+                <OffAirPlaylist
+                  key={`playlist-${selected.code}`}
+                  broadcast={selected}
+                  onNotice={showNotice}
                 />
 
                 <SettingsEditor

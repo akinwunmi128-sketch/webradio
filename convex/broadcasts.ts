@@ -1,3 +1,4 @@
+import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import {
@@ -35,6 +36,30 @@ const qualityValidator = v.union(
   v.literal("high"),
 );
 
+async function requireAuthUser(ctx: QueryCtx | MutationCtx) {
+  const userId = await getAuthUserId(ctx);
+  if (!userId) {
+    throw new ConvexError("Authentication required");
+  }
+  return userId;
+}
+
+export async function requireBroadcastOwner(ctx: QueryCtx | MutationCtx, code: string) {
+  const userId = await requireAuthUser(ctx);
+  const broadcast = await ctx.db
+    .query("broadcasts")
+    .withIndex("by_code", (q) => q.eq("code", code))
+    .first();
+
+  if (!broadcast) {
+    throw new ConvexError(`Broadcast ${code} not found`);
+  }
+  if (broadcast.ownerId !== userId) {
+    throw new ConvexError("You do not have permission to manage this broadcast");
+  }
+  return { userId, broadcast };
+}
+
 /** Create/schedule a broadcast with a unique 7-digit code and zeroed analytics. */
 export const create = mutation({
   args: {
@@ -52,10 +77,12 @@ export const create = mutation({
     playbackSpeed: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
+    const ownerId = await requireAuthUser(ctx);
     const now = Date.now();
     const code = await generateUniqueCode(ctx);
 
     const broadcastId = await ctx.db.insert("broadcasts", {
+      ownerId,
       code,
       title: args.title,
       description: args.description,
@@ -109,14 +136,7 @@ function validateEq(value: number | undefined, label: string) {
 }
 
 async function applySettings(ctx: MutationCtx, args: SettingsInput) {
-  const broadcast = await ctx.db
-    .query("broadcasts")
-    .withIndex("by_code", (q) => q.eq("code", args.code))
-    .first();
-
-  if (!broadcast) {
-    throw new ConvexError(`Broadcast ${args.code} not found`);
-  }
+  const { broadcast } = await requireBroadcastOwner(ctx, args.code);
 
   validateEq(args.eqLow, "eqLow");
   validateEq(args.eqMid, "eqMid");
@@ -176,15 +196,35 @@ export const updateVisibility = mutation({
   handler: (ctx, args) => applySettings(ctx, args),
 });
 
-/** List all broadcasts, newest first. */
+/** List broadcasts owned by the signed-in broadcaster, newest first. */
 export const list = query({
   args: {},
   handler: async (ctx) => {
-    return await ctx.db.query("broadcasts").order("desc").collect();
+    const userId = await getAuthUserId(ctx);
+    if (!userId) return [];
+    return await ctx.db
+      .query("broadcasts")
+      .withIndex("by_ownerId", (q) => q.eq("ownerId", userId))
+      .order("desc")
+      .collect();
   },
 });
 
-/** Look up a broadcast by its 7-digit shareable code. */
+/** Verify whether the signed-in user owns the broadcast for a given 7-digit code. */
+export const verifyOwner = query({
+  args: { code: v.string() },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) return false;
+    const broadcast = await ctx.db
+      .query("broadcasts")
+      .withIndex("by_code", (q) => q.eq("code", args.code))
+      .first();
+    return Boolean(broadcast && broadcast.ownerId === userId);
+  },
+});
+
+/** Look up a broadcast by its 7-digit shareable code (public listener query). */
 export const getByCode = query({
   args: { code: v.string() },
   handler: async (ctx, args) => {
@@ -210,14 +250,7 @@ export const updateStatus = mutation({
     ),
   },
   handler: async (ctx, args) => {
-    const broadcast = await ctx.db
-      .query("broadcasts")
-      .withIndex("by_code", (q) => q.eq("code", args.code))
-      .first();
-
-    if (!broadcast) {
-      throw new ConvexError(`Broadcast ${args.code} not found`);
-    }
+    const { broadcast } = await requireBroadcastOwner(ctx, args.code);
 
     const { status: current } = broadcast;
     const next = args.status;
@@ -257,16 +290,53 @@ export const saveRecordingUrl = mutation({
     recordingUrl: v.string(),
   },
   handler: async (ctx, args) => {
-    const broadcast = await ctx.db
-      .query("broadcasts")
-      .withIndex("by_code", (q) => q.eq("code", args.code))
-      .first();
-
-    if (!broadcast) {
-      throw new ConvexError(`Broadcast ${args.code} not found`);
-    }
+    const { broadcast } = await requireBroadcastOwner(ctx, args.code);
 
     await ctx.db.patch(broadcast._id, { recordingUrl: args.recordingUrl });
+    return broadcast._id;
+  },
+});
+
+/** Toggle the Off-Air Radio playlist for a broadcast (owner only). */
+export const toggleFallbackAudio = mutation({
+  args: { code: v.string(), enabled: v.boolean() },
+  handler: async (ctx, args) => {
+    const { broadcast } = await requireBroadcastOwner(ctx, args.code);
+    await ctx.db.patch(broadcast._id, { fallbackEnabled: args.enabled });
+    return broadcast._id;
+  },
+});
+
+/** Toggle shuffle for the Off-Air Radio playlist (owner only). */
+export const toggleFallbackShuffle = mutation({
+  args: { code: v.string(), shuffle: v.boolean() },
+  handler: async (ctx, args) => {
+    const { broadcast } = await requireBroadcastOwner(ctx, args.code);
+    await ctx.db.patch(broadcast._id, { fallbackShuffle: args.shuffle });
+    return broadcast._id;
+  },
+});
+
+/** Delete a broadcast owned by the signed-in broadcaster. */
+export const remove = mutation({
+  args: { code: v.string() },
+  handler: async (ctx, args) => {
+    const { broadcast } = await requireBroadcastOwner(ctx, args.code);
+    if (broadcast.recordingStorageId) {
+      try {
+        await ctx.storage.delete(broadcast.recordingStorageId);
+      } catch {
+        // Ignore missing storage file during cleanup.
+      }
+    }
+    for (const track of broadcast.fallbackPlaylist ?? []) {
+      try {
+        await ctx.storage.delete(track.storageId);
+      } catch {
+        // Ignore missing playlist files during cleanup.
+      }
+    }
+    await ctx.db.delete(broadcast._id);
     return broadcast._id;
   },
 });

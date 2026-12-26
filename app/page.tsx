@@ -9,9 +9,32 @@ export const metadata: Metadata = {
     "Ad-free live audio radio & replay. Enter a 7-digit broadcast code to listen — no sign-in required.",
 };
 
+const jsonLd = {
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  name: "WebRadio",
+  description:
+    "Create your own live internet radio station in seconds. Zero-login, ad-free audio listening with live chat and automatic 21-day replays.",
+  applicationCategory: "MultimediaApplication",
+  operatingSystem: "Web",
+  offers: {
+    "@type": "Offer",
+    price: "0",
+    priceCurrency: "USD",
+  },
+  author: {
+    "@type": "Person",
+    name: "Daniel Akinwunmi",
+  },
+};
+
 export default function HomePage() {
   return (
     <main className="flex min-h-screen flex-1 flex-col items-center justify-center bg-[#0D0F0E] px-5 py-12 text-white">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+      />
       <div className="w-full max-w-md overflow-hidden rounded-2xl border border-[#242A27] bg-[#121514]">
         <div className="h-1 w-full bg-gradient-to-r from-[#0A08AB] via-[#0000C4] to-[#5B5BFF]" />
         <div className="p-7 sm:p-9">

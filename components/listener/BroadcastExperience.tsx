@@ -23,6 +23,7 @@ import EngagementBar from "./EngagementBar";
 import FallbackAudioPlayer from "./FallbackAudioPlayer";
 import LiveAudioPlayer from "./LiveAudioPlayer";
 import LiveChat from "./LiveChat";
+import OffAirRadioPlayer from "./OffAirRadioPlayer";
 import ReplayAudioPlayer from "./ReplayAudioPlayer";
 import type { Quality } from "@/lib/admin-constants";
 
@@ -74,6 +75,12 @@ function BroadcastContent({ code }: Props) {
     api.storage.getThumbnailUrl,
     broadcast?.thumbnailUrl ? { code } : "skip",
   );
+  const fallbackPlaylist = useQuery(
+    api.storage.getFallbackPlaylist,
+    broadcast && broadcast.status !== "live" && broadcast.status !== "expired"
+      ? { code }
+      : "skip",
+  );
   const heartbeat = useMutation(api.analytics.heartbeat);
 
   const [now, setNow] = useState(() => Date.now());
@@ -124,6 +131,14 @@ function BroadcastContent({ code }: Props) {
   }
 
   const countdownMs = Math.max(0, broadcast.scheduledFor - now);
+  const offAirActive =
+    fallbackPlaylist?.enabled === true && (fallbackPlaylist?.tracks.length ?? 0) > 0;
+  const offAirPlayer = offAirActive ? (
+    <OffAirRadioPlayer
+      tracks={fallbackPlaylist!.tracks}
+      shuffle={fallbackPlaylist!.shuffle}
+    />
+  ) : null;
 
   return (
     <main className="min-h-screen flex-1 bg-[#0D0F0E] text-white">
@@ -205,7 +220,9 @@ function BroadcastContent({ code }: Props) {
               </div>
               <p className="mt-2 text-xs text-[#7F8B86]">DD:HH:MM:SS</p>
             </section>
-            <FallbackAudioPlayer src={broadcast.fallbackUrl || "/fallback.mp3"} />
+            {offAirPlayer ?? (
+              <FallbackAudioPlayer src={broadcast.fallbackUrl || "/fallback.mp3"} />
+            )}
           </div>
         )}
 
@@ -225,12 +242,19 @@ function BroadcastContent({ code }: Props) {
               title="This broadcast replay is private"
               message="The broadcaster has restricted the recording for this event."
             />
-          ) : (
+          ) : broadcast.recordingUrl ? (
             <ReplayAudioPlayer
               broadcastId={broadcast._id}
               recordingUrl={broadcast.recordingUrl}
               expiresAt={broadcast.expiresAt}
             />
+          ) : (
+            offAirPlayer ?? (
+              <ReplayAudioPlayer
+                broadcastId={broadcast._id}
+                expiresAt={broadcast.expiresAt}
+              />
+            )
           ))}
 
         {broadcast.status === "expired" && (

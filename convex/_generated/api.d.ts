@@ -9,10 +9,13 @@
  */
 
 import type * as analytics from "../analytics.js";
+import type * as auth from "../auth.js";
 import type * as broadcasts from "../broadcasts.js";
 import type * as crons from "../crons.js";
+import type * as http from "../http.js";
 import type * as messages from "../messages.js";
 import type * as storage from "../storage.js";
+import type * as users from "../users.js";
 
 import type {
   ApiFromModules,
@@ -22,10 +25,13 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   analytics: typeof analytics;
+  auth: typeof auth;
   broadcasts: typeof broadcasts;
   crons: typeof crons;
+  http: typeof http;
   messages: typeof messages;
   storage: typeof storage;
+  users: typeof users;
 }>;
 
 /**

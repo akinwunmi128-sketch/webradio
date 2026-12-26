@@ -4,6 +4,13 @@ import { Radio } from "lucide-react";
 import BroadcastExperience from "@/components/listener/BroadcastExperience";
 import { getBroadcastMetadata } from "@/lib/listener-metadata";
 
+const STATUS_LABELS = {
+  live: "Live now",
+  scheduled: "Scheduled",
+  ended: "Replay ready for 21 days",
+  expired: "Replay expired",
+} as const;
+
 export async function generateMetadata({
   params,
 }: PageProps<"/[code]">): Promise<Metadata> {
@@ -11,18 +18,28 @@ export async function generateMetadata({
   const info = await getBroadcastMetadata(code);
 
   if (!info) {
-    return { title: "Broadcast not found" };
+    return {
+      title: "Broadcast not found",
+      alternates: { canonical: `/${code}` },
+    };
   }
 
-  const description =
-    info.description || `Listen live to ${info.title} on WebRadio — no sign-in required.`;
+  const title = info.title?.trim() || "Live Broadcast";
+  const statusLabel = STATUS_LABELS[info.status];
+  const rawDescription = info.description?.trim();
+  const description = rawDescription
+    ? `${statusLabel} · ${rawDescription}`
+    : `${statusLabel} on WebRadio — zero-login, ad-free audio listening.`;
   const images = info.thumbnailUrl ? [{ url: info.thumbnailUrl }] : undefined;
 
   return {
-    title: info.title,
+    title,
     description,
+    alternates: {
+      canonical: `/${code}`,
+    },
     openGraph: {
-      title: info.title,
+      title,
       description,
       type: "music.song",
       siteName: "WebRadio",
@@ -30,7 +47,7 @@ export async function generateMetadata({
     },
     twitter: {
       card: "summary_large_image",
-      title: info.title,
+      title,
       description,
       images,
     },

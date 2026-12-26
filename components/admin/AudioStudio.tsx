@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useAuthToken } from "@convex-dev/auth/react";
 import { useMutation } from "convex/react";
 import { Room, Track } from "livekit-client";
 import {
@@ -19,6 +20,7 @@ import {
   Sliders,
   Upload,
   Volume2,
+  X,
 } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
@@ -35,7 +37,20 @@ import {
 
 type NoticeKind = "error" | "success" | "info";
 
+type AudioSourceMode = "mic" | "premiere";
 type InputSourceMode = "line" | "mic";
+
+function formatClock(totalSeconds: number): string {
+  if (!Number.isFinite(totalSeconds) || totalSeconds < 0) return "0:00";
+  const whole = Math.floor(totalSeconds);
+  const hours = Math.floor(whole / 3600);
+  const minutes = Math.floor((whole % 3600) / 60);
+  const seconds = whole % 60;
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+  }
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
 
 const INPUT_CONSTRAINTS: Record<InputSourceMode, MediaTrackConstraints> = {
   // Raw stereo feed for sound cards, USB interfaces, mixer line-outs, and AUX.
@@ -55,7 +70,6 @@ const INPUT_CONSTRAINTS: Record<InputSourceMode, MediaTrackConstraints> = {
 
 type Props = {
   broadcast: Doc<"broadcasts">;
-  passcode: string;
   onNotice: (message: string, kind?: NoticeKind) => void;
   onLiveChanged: (liveCode: string | null) => void;
 };
@@ -74,10 +88,10 @@ type Params = {
 
 export default function AudioStudio({
   broadcast,
-  passcode,
   onNotice,
   onLiveChanged,
 }: Props) {
+  const authToken = useAuthToken();
   const updateSettings = useMutation(api.broadcasts.updateSettings);
   const updateStatus = useMutation(api.broadcasts.updateStatus);
   const generateUploadUrl = useMutation(api.storage.generateUploadUrl);
@@ -85,6 +99,7 @@ export default function AudioStudio({
 
   const [isLive, setIsLive] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [sourceMode, setSourceMode] = useState<AudioSourceMode>("mic");
   const [micDevices, setMicDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedMic, setSelectedMic] = useState("");
   const [inputMode, setInputMode] = useState<InputSourceMode>("line");
@@ -93,8 +108,11 @@ export default function AudioStudio({
   const [micGain, setMicGain] = useState(1);
   const [fileVolume, setFileVolume] = useState(1);
   const [fileName, setFileName] = useState("");
+  const [fileDuration, setFileDuration] = useState(0);
+  const [fileCurrentTime, setFileCurrentTime] = useState(0);
+  const [fileEnded, setFileEnded] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [loop, setLoop] = useState(true);
+  const [loop, setLoop] = useState(false);
   const [speed, setSpeed] = useState(broadcast.playbackSpeed ?? 1);
   const [eqLow, setEqLow] = useState(broadcast.eqLow ?? 0);
   const [eqMid, setEqMid] = useState(broadcast.eqMid ?? 0);
@@ -215,8 +233,23 @@ export default function AudioStudio({
     const audio = new Audio();
     audio.loop = p.loop;
     audio.playbackRate = p.speed;
-    audio.addEventListener("play", () => setIsPlaying(true));
+    audio.addEventListener("play", () => {
+      setIsPlaying(true);
+      setFileEnded(false);
+    });
     audio.addEventListener("pause", () => setIsPlaying(false));
+    audio.addEventListener("ended", () => {
+      setIsPlaying(false);
+      setFileEnded(true);
+    });
+    audio.addEventListener("loadedmetadata", () => {
+      setFileDuration(Number.isFinite(audio.duration) ? audio.duration : 0);
+      setFileCurrentTime(0);
+      setFileEnded(false);
+    });
+    audio.addEventListener("timeupdate", () => {
+      setFileCurrentTime(audio.currentTime || 0);
+    });
     const fileSource = ctx.createMediaElementSource(audio);
     fileSource.connect(fileGain);
 
@@ -438,9 +471,30 @@ export default function AudioStudio({
     setMicReady(false);
   }, []);
 
+  const clearFile = useCallback(() => {
+    const audio = audioElRef.current;
+    if (audio) {
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
+    }
+    if (fileUrlRef.current) {
+      URL.revokeObjectURL(fileUrlRef.current);
+      fileUrlRef.current = null;
+    }
+    setFileName("");
+    setFileDuration(0);
+    setFileCurrentTime(0);
+    setFileEnded(false);
+    setIsPlaying(false);
+  }, []);
+
   const handleFileSelected = (file: File) => {
-    if (!/\.(mp3|wav|m4a)$/i.test(file.name) && !file.type.startsWith("audio/")) {
-      onNotice("Please choose an .mp3, .wav, or .m4a audio file", "error");
+    if (
+      !/\.(mp3|wav|m4a|ogg|aac)$/i.test(file.name) &&
+      !file.type.startsWith("audio/")
+    ) {
+      onNotice("Please choose an audio file (.mp3, .wav, .m4a, .ogg, .aac)", "error");
       return;
     }
     const ctx = ensureGraph();
@@ -454,8 +508,19 @@ export default function AudioStudio({
       audioElRef.current.load();
     }
     setFileName(file.name);
+    setFileDuration(0);
+    setFileCurrentTime(0);
+    setFileEnded(false);
     setIsPlaying(false);
     onNotice(`Loaded ${file.name}`, "info");
+  };
+
+  const handleSeek = (nextTime: number) => {
+    const audio = audioElRef.current;
+    if (!audio || !fileUrlRef.current) return;
+    audio.currentTime = nextTime;
+    setFileCurrentTime(nextTime);
+    setFileEnded(false);
   };
 
   const togglePlay = async () => {
@@ -575,11 +640,15 @@ export default function AudioStudio({
         throw new Error("Audio mixer is not ready");
       }
 
+      if (!authToken) {
+        throw new Error("Your session expired. Please sign in again.");
+      }
+
       const authRes = await fetch("/api/livekit", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-admin-passcode": passcode,
+          Authorization: `Bearer ${authToken}`,
         },
         body: JSON.stringify({
           room: broadcast.code,
@@ -672,6 +741,7 @@ export default function AudioStudio({
       void roomRef.current?.disconnect().catch(() => undefined);
       wakeLockRef.current?.release().catch(() => undefined);
       micSourceRef.current?.disconnect();
+      fileSourceRef.current?.disconnect();
       micStreamRef.current?.getTracks().forEach((track) => track.stop());
       if (fileUrlRef.current) URL.revokeObjectURL(fileUrlRef.current);
       void ctxRef.current?.close().catch(() => undefined);
@@ -706,9 +776,51 @@ export default function AudioStudio({
         )}
       </div>
 
+      {/* Broadcast Source Mode Selector */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#242A27] bg-[#161A18] p-3.5">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wider text-[#9BA5A0]">
+            Broadcast Source
+          </p>
+          <p className="text-[11px] text-[#7F8B86]">
+            Stream from your microphone/mixer or premiere a local audio file live.
+          </p>
+        </div>
+        <div className="flex rounded-lg border border-[#2A302D] bg-[#0D0F0E] p-1">
+          {(
+            [
+              { id: "mic", label: "Live Mic", icon: Mic },
+              { id: "premiere", label: "Premiere Audio File", icon: Music },
+            ] as const
+          ).map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => {
+                setSourceMode(id);
+                if (id === "premiere") {
+                  setMicMuted(true);
+                } else {
+                  setMicMuted(false);
+                }
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                sourceMode === id
+                  ? "bg-[#0A08AB] text-white shadow-[0_0_16px_rgba(10,8,171,0.35)]"
+                  : "text-[#9BA5A0] hover:text-white"
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* Source inputs */}
-      <div className="grid gap-5 md:grid-cols-2">
-        <div className="rounded-xl border border-[#242A27] bg-[#161A18] p-4">
+      <div className={`grid gap-5 ${sourceMode === "mic" ? "md:grid-cols-2" : ""}`}>
+        {sourceMode === "mic" && (
+          <div className="rounded-xl border border-[#242A27] bg-[#161A18] p-4">
           <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
             <Mic className="h-4 w-4 text-[#5B5BFF]" /> Audio Input
             <span className="text-xs font-normal text-[#7F8B86]">
@@ -798,17 +910,39 @@ export default function AudioStudio({
             />
           </div>
         </div>
+        )}
 
         <div className="rounded-xl border border-[#242A27] bg-[#161A18] p-4">
-          <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
-            <Music className="h-4 w-4 text-[#5B5BFF]" /> Imported Audio
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-semibold text-white">
+              <Music className="h-4 w-4 text-[#5B5BFF]" />
+              {sourceMode === "premiere" ? "Premiere Audio File" : "Imported Audio"}
+            </div>
+            {fileName && (
+              <div className="flex items-center gap-2">
+                {fileDuration > 0 && (
+                  <span className="font-mono text-xs text-[#9BA5A0]">
+                    {formatClock(fileDuration)}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={clearFile}
+                  className="inline-flex items-center gap-1 rounded-md border border-[#2A302D] bg-[#121514] px-2 py-1 text-[11px] font-medium text-[#A6AFAB] transition hover:border-red-500/40 hover:text-red-300"
+                >
+                  <X className="h-3 w-3" /> Clear
+                </button>
+              </div>
+            )}
           </div>
           <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-[#333B37] bg-[#121514] px-3 py-3 text-sm text-[#B6C0BC] transition hover:border-[#3B3BF5] hover:text-white">
-            <Upload className="h-4 w-4" />
-            <span className="truncate">{fileName || "Choose .mp3 / .wav / .m4a"}</span>
+            <Upload className="h-4 w-4 shrink-0" />
+            <span className="truncate">
+              {fileName ? `Replace: ${fileName}` : "Choose audio file (.mp3, .wav, .m4a, .ogg, .aac)"}
+            </span>
             <input
               type="file"
-              accept=".mp3,.wav,.m4a,audio/mpeg,audio/wav,audio/mp4,audio/x-m4a"
+              accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac"
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];
@@ -817,6 +951,35 @@ export default function AudioStudio({
               }}
             />
           </label>
+
+          {/* Seek / progress scrubber */}
+          {fileName && (
+            <div className="mt-3 space-y-1.5">
+              <input
+                type="range"
+                min={0}
+                max={fileDuration > 0 ? fileDuration : 100}
+                step={0.1}
+                value={Math.min(fileCurrentTime, fileDuration || 0)}
+                disabled={fileDuration <= 0}
+                onChange={(e) => handleSeek(Number(e.target.value))}
+                aria-label="Audio playback progress"
+                className="w-full accent-[#3B3BF5] disabled:opacity-40"
+              />
+              <div className="flex justify-between font-mono text-[11px] text-[#7F8B86]">
+                <span>{formatClock(fileCurrentTime)}</span>
+                <span>{formatClock(fileDuration)}</span>
+              </div>
+            </div>
+          )}
+
+          {fileEnded && (
+            <p className="mt-3 rounded-lg border border-[#0A08AB]/50 bg-[#0A08AB]/15 px-3 py-2 text-xs text-[#D6D6FF]">
+              {isLive
+                ? "Audio finished — click End Broadcast to save replay, or load another track."
+                : "Audio finished — press Play to preview again or load another track."}
+            </p>
+          )}
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <button type="button" onClick={() => void togglePlay()} className={SECONDARY_BUTTON}>
               {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
@@ -885,7 +1048,7 @@ export default function AudioStudio({
             onChange={(e) => setMonitor(e.target.checked)}
             className="accent-[#3B3BF5]"
           />
-          <Headphones className="h-3.5 w-3.5" /> Local monitor (headphones recommended to avoid feedback)
+          <Headphones className="h-3.5 w-3.5" /> Monitor Audio (hear locally — headphones recommended)
         </label>
       </div>
 
@@ -1019,7 +1182,7 @@ export default function AudioStudio({
             onClick={() => void stopBroadcast()}
             className="inline-flex items-center justify-center gap-2 rounded-lg bg-red-600 px-5 py-3 text-sm font-bold text-white transition hover:bg-red-500"
           >
-            <Power className="h-4 w-4" /> Stop Broadcast
+            <Power className="h-4 w-4" /> End Broadcast
           </button>
         ) : (
           <button

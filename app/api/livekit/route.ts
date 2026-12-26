@@ -1,17 +1,12 @@
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import { fetchQuery } from "convex/nextjs";
 import { AccessToken } from "livekit-server-sdk";
 import { type NextRequest, NextResponse } from "next/server";
+import { api } from "@/convex/_generated/api";
 
 type Role = "admin" | "listener";
 
 const ROOM_CODE_PATTERN = /^\d{7}$/;
-
-function isAuthorizedAdmin(supplied: string | null, expected: string): boolean {
-  if (!supplied) return false;
-  const a = createHash("sha256").update(supplied).digest();
-  const b = createHash("sha256").update(expected).digest();
-  return timingSafeEqual(a, b);
-}
 
 async function createToken(request: NextRequest, payload: Record<string, unknown>) {
   const room = typeof payload.room === "string" ? payload.room.trim() : "";
@@ -44,15 +39,27 @@ async function createToken(request: NextRequest, payload: Record<string, unknown
     );
   }
 
-  // Only the passcode holder may mint a token with publish permissions.
+  // Only the authenticated owner of this broadcast may mint a token with publish permissions.
   if (role === "admin") {
-    const expectedPasscode = process.env.ADMIN_PASSCODE;
-    const suppliedPasscode =
-      typeof payload.passcode === "string"
-        ? payload.passcode
-        : request.headers.get("x-admin-passcode");
+    const authHeader = request.headers.get("authorization") ?? "";
+    const authToken = authHeader.startsWith("Bearer ")
+      ? authHeader.slice(7).trim()
+      : "";
 
-    if (!expectedPasscode || !isAuthorizedAdmin(suppliedPasscode, expectedPasscode)) {
+    if (!authToken) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    try {
+      const isOwner = await fetchQuery(
+        api.broadcasts.verifyOwner,
+        { code: room },
+        { token: authToken },
+      );
+      if (!isOwner) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      }
+    } catch {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
   }
@@ -102,6 +109,5 @@ export async function GET(request: NextRequest) {
     room: params.get("room") ?? undefined,
     role: params.get("role") ?? undefined,
     identity: params.get("identity") ?? undefined,
-    passcode: params.get("passcode") ?? undefined,
   });
 }
