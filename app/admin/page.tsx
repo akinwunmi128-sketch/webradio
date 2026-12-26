@@ -1,0 +1,961 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { ConvexProvider, ConvexReactClient, useMutation, useQuery } from "convex/react";
+import {
+  Check,
+  Copy,
+  Download,
+  Eye,
+  EyeOff,
+  Heart,
+  Image as ImageIcon,
+  Lock,
+  LogOut,
+  MessageSquare,
+  Plus,
+  Radio,
+  Settings2,
+  Share2,
+  Upload,
+  Users,
+} from "lucide-react";
+import AudioStudio from "@/components/admin/AudioStudio";
+import { api } from "@/convex/_generated/api";
+import type { Doc } from "@/convex/_generated/dataModel";
+import {
+  INPUT_CLASS,
+  LABEL_CLASS,
+  PRIMARY_BUTTON,
+  QUALITY_PRESETS,
+  SECONDARY_BUTTON,
+  formatDateTime,
+  toDatetimeLocalValue,
+  type Quality,
+  type Visibility,
+} from "@/lib/admin-constants";
+
+const SESSION_KEY = "webradio_admin_passcode";
+type NoticeKind = "error" | "success" | "info";
+
+type AnalyticsData = {
+  activeListeners: number;
+  peakListeners: number;
+  totalUniqueListeners: number;
+  messageCount: number;
+  likeCount: number;
+  shareCount: number;
+  replayCount: number;
+  downloadCount: number;
+};
+
+type SaveSettingsArgs = {
+  code: string;
+  title: string;
+  description: string;
+  thumbnailUrl?: string;
+  liveVisibility: Visibility;
+  postStreamVisibility: Visibility;
+};
+
+export default function AdminPage() {
+  const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
+  const [client, setClient] = useState<ConvexReactClient | null>(null);
+
+  useEffect(() => {
+    if (!convexUrl) return;
+    const convex = new ConvexReactClient(convexUrl);
+    queueMicrotask(() => setClient(convex));
+    return () => {
+      setClient(null);
+      void convex.close();
+    };
+  }, [convexUrl]);
+
+  if (!convexUrl) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#0D0F0E] p-6 text-white">
+        <div className="max-w-md rounded-2xl border border-[#242A27] bg-[#121514] p-6">
+          <h1 className="text-lg font-semibold">Convex is not configured yet</h1>
+          <p className="mt-2 text-sm text-[#A6AFAB]">
+            Run <code className="rounded bg-[#1B201E] px-1.5 py-0.5">npx convex dev</code>{" "}
+            to set <code className="rounded bg-[#1B201E] px-1.5 py-0.5">NEXT_PUBLIC_CONVEX_URL</code>{" "}
+            in <code className="rounded bg-[#1B201E] px-1.5 py-0.5">.env.local</code>, then reload.
+          </p>
+        </div>
+      </main>
+    );
+  }
+
+  if (!client) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#0D0F0E] text-[#9BA5A0]">
+        Loading studio…
+      </main>
+    );
+  }
+
+  return (
+    <ConvexProvider client={client}>
+      <PasscodeGate />
+    </ConvexProvider>
+  );
+}
+
+function PasscodeGate() {
+  const [passcode, setPasscode] = useState("");
+  const [unlocked, setUnlocked] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState("");
+
+  const verify = useCallback(async (candidate: string): Promise<boolean> => {
+    setChecking(true);
+    setError("");
+    try {
+      const res = await fetch("/api/admin/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ passcode: candidate }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error || "Invalid passcode");
+        return false;
+      }
+      sessionStorage.setItem(SESSION_KEY, candidate);
+      setPasscode(candidate);
+      setUnlocked(true);
+      return true;
+    } catch {
+      setError("Could not reach the verification endpoint");
+      return false;
+    } finally {
+      setChecking(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const saved = sessionStorage.getItem(SESSION_KEY);
+    if (saved) {
+      queueMicrotask(() => void verify(saved));
+    }
+  }, [verify]);
+
+  const lock = () => {
+    sessionStorage.removeItem(SESSION_KEY);
+    setPasscode("");
+    setUnlocked(false);
+    setError("");
+  };
+
+  if (unlocked) {
+    return <AdminStudio passcode={passcode} onLock={lock} />;
+  }
+
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-[#0D0F0E] p-5">
+      <div className="w-full max-w-md overflow-hidden rounded-2xl border border-[#242A27] bg-[#121514]">
+        <div className="h-1 w-full bg-gradient-to-r from-[#0A08AB] via-[#0000C4] to-[#5B5BFF]" />
+        <div className="p-7">
+          <div className="flex items-center gap-3">
+            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#0A08AB] text-white">
+              <Radio className="h-5 w-5" />
+            </span>
+            <div>
+              <h1 className="text-xl font-semibold tracking-tight text-white">WebRadio Studio</h1>
+              <p className="text-xs uppercase tracking-[0.18em] text-[#7F8B86]">
+                Broadcaster Access
+              </p>
+            </div>
+          </div>
+          <p className="mt-6 text-sm text-[#A6AFAB]">
+            Enter the admin passcode to schedule broadcasts, mix live audio, and view analytics.
+          </p>
+          <form
+            className="mt-5 space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (passcode) void verify(passcode);
+            }}
+          >
+            <div>
+              <label className={LABEL_CLASS} htmlFor="admin-passcode">
+                Passcode
+              </label>
+              <div className="relative">
+                <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7F8B86]" />
+                <input
+                  id="admin-passcode"
+                  type="password"
+                  autoComplete="current-password"
+                  value={passcode}
+                  onChange={(e) => setPasscode(e.target.value)}
+                  placeholder="ADMIN_PASSCODE"
+                  className={INPUT_CLASS + " pl-10"}
+                />
+              </div>
+            </div>
+            {error && <p className="text-sm text-red-400">{error}</p>}
+            <button
+              type="submit"
+              disabled={checking || !passcode}
+              className={PRIMARY_BUTTON + " w-full"}
+            >
+              {checking ? "Verifying…" : "Unlock Studio"}
+            </button>
+          </form>
+        </div>
+      </div>
+    </main>
+  );
+}
+
+function AdminStudio({ passcode, onLock }: { passcode: string; onLock: () => void }) {
+  const broadcasts = useQuery(api.broadcasts.list);
+  const updateSettings = useMutation(api.broadcasts.updateSettings);
+  const updateVisibility = useMutation(api.broadcasts.updateVisibility);
+  const generateUploadUrl = useMutation(api.storage.generateUploadUrl);
+
+  const [selectedCode, setSelectedCode] = useState<string | null>(null);
+  const [liveCode, setLiveCode] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ text: string; kind: NoticeKind } | null>(null);
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
+
+  const showNotice = useCallback((text: string, kind: NoticeKind = "info") => {
+    setNotice({ text, kind });
+  }, []);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), notice.kind === "error" ? 7000 : 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  const selected = useMemo(
+    () => broadcasts?.find((b) => b.code === selectedCode) ?? broadcasts?.[0] ?? null,
+    [broadcasts, selectedCode],
+  );
+
+  const analytics = useQuery(
+    api.analytics.getByBroadcast,
+    selected ? { broadcastId: selected._id } : "skip",
+  );
+  const resolvedThumbnail = useQuery(
+    api.storage.getThumbnailUrl,
+    selected?.thumbnailUrl ? { code: selected.code } : "skip",
+  );
+
+  const copyLink = async (code: string) => {
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}/${code}`);
+      setCopiedCode(code);
+      setTimeout(() => setCopiedCode(null), 2000);
+      showNotice(`Link /${code} copied`, "success");
+    } catch {
+      showNotice("Clipboard permission denied", "error");
+    }
+  };
+
+  const uploadThumbnail = async (file: File): Promise<string> => {
+    const uploadUrl = await generateUploadUrl();
+    const res = await fetch(uploadUrl, {
+      method: "POST",
+      headers: { "Content-Type": file.type },
+      body: file,
+    });
+    if (!res.ok) throw new Error("Thumbnail upload failed");
+    const data = (await res.json()) as { storageId: string };
+    return data.storageId;
+  };
+
+  return (
+    <main className="min-h-screen bg-[#0D0F0E] text-white">
+      <header className="sticky top-0 z-20 border-b border-[#222825] bg-[#0D0F0E]/95 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
+          <div className="flex items-center gap-3">
+            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#0A08AB]">
+              <Radio className="h-4 w-4" />
+            </span>
+            <div>
+              <h1 className="text-base font-semibold leading-tight">WebRadio Admin</h1>
+              <p className="text-[11px] uppercase tracking-[0.18em] text-[#7F8B86]">
+                Broadcast Studio
+              </p>
+            </div>
+          </div>
+          <button type="button" onClick={onLock} className={SECONDARY_BUTTON}>
+            <LogOut className="h-4 w-4" /> Lock
+          </button>
+        </div>
+      </header>
+
+      <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
+        {notice && (
+          <div
+            className={`flex items-center justify-between rounded-xl border px-4 py-3 text-sm ${
+              notice.kind === "error"
+                ? "border-red-500/40 bg-red-500/10 text-red-300"
+                : notice.kind === "success"
+                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                  : "border-[#2A302D] bg-[#151918] text-[#D6DEDA]"
+            }`}
+          >
+            <span>{notice.text}</span>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              className="ml-4 text-xs opacity-70 hover:opacity-100"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        <div className="grid gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
+          {/* Left column: create form + broadcasts list */}
+          <div className="space-y-6">
+            <CreateBroadcastForm
+              onCreate={async (result) => {
+                setSelectedCode(result.code);
+                showNotice(`Broadcast ${result.code} created`, "success");
+              }}
+              onNotice={showNotice}
+              uploadThumbnail={uploadThumbnail}
+            />
+
+            <section className="rounded-2xl border border-[#242A27] bg-[#121514] p-5">
+              <div className="mb-4 flex items-center justify-between">
+                <h2 className="text-lg font-semibold">Broadcasts</h2>
+                <span className="rounded-full bg-[#1B201E] px-2.5 py-1 text-xs text-[#9BA5A0]">
+                  {broadcasts?.length ?? 0}
+                </span>
+              </div>
+              {broadcasts === undefined ? (
+                <p className="text-sm text-[#7F8B86]">Loading broadcasts…</p>
+              ) : broadcasts.length === 0 ? (
+                <p className="text-sm text-[#7F8B86]">
+                  No broadcasts yet. Create one above to generate your first shareable code.
+                </p>
+              ) : (
+                <div className="max-h-[540px] space-y-2.5 overflow-y-auto pr-1">
+                  {broadcasts.map((b) => {
+                    const active = selected?.code === b.code;
+                    const lockedByLive = liveCode !== null && liveCode !== b.code;
+                    return (
+                      <div
+                        key={b._id}
+                        className={`rounded-xl border p-3.5 transition ${
+                          active
+                            ? "border-[#3B3BF5] bg-[#0A08AB]/15"
+                            : "border-[#242A27] bg-[#161A18] hover:border-[#333B37]"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          disabled={lockedByLive}
+                          onClick={() => setSelectedCode(b.code)}
+                          className="w-full text-left disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="line-clamp-1 text-sm font-semibold text-white">
+                              {b.title}
+                            </span>
+                            <StatusBadge status={b.status} />
+                          </div>
+                          <p className="mt-1 font-mono text-xs text-[#7F8B86]">/{b.code}</p>
+                          <p className="mt-1 text-xs text-[#9BA5A0]">
+                            {formatDateTime(b.scheduledFor)}
+                          </p>
+                        </button>
+                        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateVisibility({
+                                code: b.code,
+                                liveVisibility:
+                                  b.liveVisibility === "public" ? "private" : "public",
+                              }).catch((e: Error) => showNotice(e.message, "error"))
+                            }
+                            title="Toggle live visibility"
+                            className="inline-flex items-center gap-1 rounded-md border border-[#2A302D] bg-[#121514] px-2 py-1 text-[11px] text-[#C2CBC7] hover:border-[#3B3BF5]"
+                          >
+                            {b.liveVisibility === "public" ? (
+                              <Eye className="h-3 w-3" />
+                            ) : (
+                              <EyeOff className="h-3 w-3" />
+                            )}
+                            Live: {b.liveVisibility}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateVisibility({
+                                code: b.code,
+                                postStreamVisibility:
+                                  b.postStreamVisibility === "public" ? "private" : "public",
+                              }).catch((e: Error) => showNotice(e.message, "error"))
+                            }
+                            title="Toggle post-stream visibility"
+                            className="inline-flex items-center gap-1 rounded-md border border-[#2A302D] bg-[#121514] px-2 py-1 text-[11px] text-[#C2CBC7] hover:border-[#3B3BF5]"
+                          >
+                            {b.postStreamVisibility === "public" ? (
+                              <Eye className="h-3 w-3" />
+                            ) : (
+                              <EyeOff className="h-3 w-3" />
+                            )}
+                            Replay: {b.postStreamVisibility}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
+
+          {/* Right column: selected broadcast */}
+          <div className="space-y-6">
+            {!selected ? (
+              <section className="flex min-h-[320px] flex-col items-center justify-center rounded-2xl border border-[#242A27] bg-[#121514] p-8 text-center">
+                <Radio className="h-8 w-8 text-[#5B5BFF]" />
+                <h2 className="mt-4 text-lg font-semibold">No broadcast selected</h2>
+                <p className="mt-1 max-w-sm text-sm text-[#9BA5A0]">
+                  Create or select a broadcast to manage settings, mix audio, and monitor live analytics.
+                </p>
+              </section>
+            ) : (
+              <>
+                <section className="overflow-hidden rounded-2xl border border-[#242A27] bg-[#121514]">
+                  <div className="grid gap-5 p-5 sm:grid-cols-[200px_minmax(0,1fr)] sm:p-6">
+                    <div className="flex aspect-video items-center justify-center overflow-hidden rounded-xl border border-[#242A27] bg-[#0D0F0E]">
+                      {resolvedThumbnail ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={resolvedThumbnail}
+                          alt={selected.title}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <ImageIcon className="h-8 w-8 text-[#4C5551]" />
+                      )}
+                    </div>
+                    <div className="flex flex-col justify-between gap-3">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <StatusBadge status={selected.status} />
+                          <span className="rounded-full border border-[#2A302D] bg-[#161A18] px-2.5 py-0.5 text-[11px] text-[#A6AFAB]">
+                            {QUALITY_PRESETS[selected.quality].label} ·{" "}
+                            {QUALITY_PRESETS[selected.quality].kbps} kbps
+                          </span>
+                        </div>
+                        <h2 className="mt-2 text-2xl font-semibold tracking-tight">
+                          {selected.title}
+                        </h2>
+                        {selected.description && (
+                          <p className="mt-1 text-sm text-[#A6AFAB]">{selected.description}</p>
+                        )}
+                        <p className="mt-2 text-xs text-[#7F8B86]">
+                          Scheduled {formatDateTime(selected.scheduledFor)}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="rounded-lg border border-[#2A302D] bg-[#0D0F0E] px-3 py-2 font-mono text-sm text-white">
+                          /{selected.code}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void copyLink(selected.code)}
+                          className={PRIMARY_BUTTON}
+                        >
+                          {copiedCode === selected.code ? (
+                            <Check className="h-4 w-4" />
+                          ) : (
+                            <Copy className="h-4 w-4" />
+                          )}
+                          {copiedCode === selected.code ? "Copied" : "Copy Link"}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                <AnalyticsStrip analytics={analytics} />
+
+                <AudioStudio
+                  key={selected.code}
+                  broadcast={selected}
+                  passcode={passcode}
+                  onNotice={showNotice}
+                  onLiveChanged={setLiveCode}
+                />
+
+                <SettingsEditor
+                  key={selected._id}
+                  broadcast={selected}
+                  onSave={updateSettings}
+                  onVisibilityChange={updateVisibility}
+                  onNotice={showNotice}
+                  uploadThumbnail={uploadThumbnail}
+                />
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    </main>
+  );
+}
+
+function StatusBadge({ status }: { status: Doc<"broadcasts">["status"] }) {
+  const styles: Record<Doc<"broadcasts">["status"], string> = {
+    scheduled: "border-[#2A302D] bg-[#1B201E] text-[#C2CBC7]",
+    live: "border-red-500/40 bg-red-500/15 text-red-300",
+    ended: "border-[#0A08AB] bg-[#0A08AB]/25 text-[#B8B8FF]",
+    expired: "border-[#2A302D] bg-[#121514] text-[#7F8B86]",
+  };
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider ${styles[status]}`}
+    >
+      {status === "live" && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-400" />}
+      {status}
+    </span>
+  );
+}
+
+function AnalyticsStrip({
+  analytics,
+}: {
+  analytics: AnalyticsData | undefined;
+}) {
+  const items = [
+    { label: "Active Listeners", value: analytics?.activeListeners ?? 0, icon: Users },
+    { label: "Peak Listeners", value: analytics?.peakListeners ?? 0, icon: Radio },
+    { label: "Likes", value: analytics?.likeCount ?? 0, icon: Heart },
+    { label: "Comments", value: analytics?.messageCount ?? 0, icon: MessageSquare },
+    { label: "Shares", value: analytics?.shareCount ?? 0, icon: Share2 },
+    { label: "Downloads", value: analytics?.downloadCount ?? 0, icon: Download },
+  ];
+  return (
+    <section className="rounded-2xl border border-[#242A27] bg-[#121514] p-5">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold uppercase tracking-[0.16em] text-[#9BA5A0]">
+          Live Analytics
+        </h2>
+        <span className="text-xs text-[#7F8B86]">
+          Unique listeners: {analytics?.totalUniqueListeners ?? 0} · Replays:{" "}
+          {analytics?.replayCount ?? 0}
+        </span>
+      </div>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        {items.map(({ label, value, icon: Icon }) => (
+          <div
+            key={label}
+            className="rounded-xl border border-[#242A27] bg-[#161A18] p-3.5"
+          >
+            <div className="flex items-center gap-2 text-[11px] uppercase tracking-wider text-[#8D9893]">
+              <Icon className="h-3.5 w-3.5 text-[#5B5BFF]" />
+              <span className="truncate">{label}</span>
+            </div>
+            <div className="mt-2 font-mono text-2xl font-semibold text-white">{value}</div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function CreateBroadcastForm({
+  onCreate,
+  onNotice,
+  uploadThumbnail,
+}: {
+  onCreate: (result: { broadcastId: string; code: string }) => void;
+  onNotice: (message: string, kind?: NoticeKind) => void;
+  uploadThumbnail: (file: File) => Promise<string>;
+}) {
+  const createBroadcast = useMutation(api.broadcasts.create);
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [scheduledLocal, setScheduledLocal] = useState(() =>
+    toDatetimeLocalValue(Date.now() + 60 * 60 * 1000),
+  );
+  const [thumbnailUrl, setThumbnailUrl] = useState("");
+  const [thumbnailFile, setThumbnailFile] = useState<File | null>(null);
+  const filePreview = useMemo(
+    () => (thumbnailFile ? URL.createObjectURL(thumbnailFile) : null),
+    [thumbnailFile],
+  );
+  useEffect(() => {
+    return () => {
+      if (filePreview) URL.revokeObjectURL(filePreview);
+    };
+  }, [filePreview]);
+  const [liveVisibility, setLiveVisibility] = useState<Visibility>("public");
+  const [postStreamVisibility, setPostStreamVisibility] = useState<Visibility>("public");
+  const [quality, setQuality] = useState<Quality>("standard");
+  const [creating, setCreating] = useState(false);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!title.trim()) {
+      onNotice("Title is required", "error");
+      return;
+    }
+    const scheduledFor = new Date(scheduledLocal).getTime();
+    if (Number.isNaN(scheduledFor)) {
+      onNotice("Enter a valid date and time", "error");
+      return;
+    }
+    setCreating(true);
+    try {
+      const storedUrl = thumbnailFile ? await uploadThumbnail(thumbnailFile) : undefined;
+      const result = await createBroadcast({
+        title: title.trim(),
+        description: description.trim(),
+        scheduledFor,
+        quality,
+        fallbackUrl: "/fallback.mp3",
+        thumbnailUrl: storedUrl || thumbnailUrl.trim() || undefined,
+        liveVisibility,
+        postStreamVisibility,
+      });
+      setTitle("");
+      setDescription("");
+      setThumbnailUrl("");
+      setThumbnailFile(null);
+      onCreate(result);
+    } catch (error) {
+      onNotice((error as Error).message, "error");
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  return (
+    <section className="rounded-2xl border border-[#242A27] bg-[#121514] p-5">
+      <div className="mb-4 flex items-center gap-2">
+        <Plus className="h-4 w-4 text-[#5B5BFF]" />
+        <h2 className="text-lg font-semibold">Create / Schedule</h2>
+      </div>
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div>
+          <label className={LABEL_CLASS} htmlFor="create-title">
+            Title
+          </label>
+          <input
+            id="create-title"
+            className={INPUT_CLASS}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Sunday Evening Service"
+          />
+        </div>
+        <div>
+          <label className={LABEL_CLASS} htmlFor="create-description">
+            Description
+          </label>
+          <textarea
+            id="create-description"
+            rows={2}
+            className={INPUT_CLASS}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Event details for listeners"
+          />
+        </div>
+        <div>
+          <label className={LABEL_CLASS} htmlFor="create-schedule">
+            Scheduled Date &amp; Time
+          </label>
+          <input
+            id="create-schedule"
+            type="datetime-local"
+            className={INPUT_CLASS}
+            value={scheduledLocal}
+            onChange={(e) => setScheduledLocal(e.target.value)}
+          />
+        </div>
+
+        <ThumbnailPicker
+          previewUrl={filePreview || thumbnailUrl.trim() || null}
+          url={thumbnailUrl}
+          onUrlChange={(value) => {
+            setThumbnailUrl(value);
+            if (value) setThumbnailFile(null);
+          }}
+          file={thumbnailFile}
+          onFileChange={setThumbnailFile}
+        />
+
+        <div className="grid grid-cols-2 gap-3">
+          <VisibilityPicker
+            label="Live Visibility"
+            value={liveVisibility}
+            onChange={setLiveVisibility}
+            publicLabel="Public"
+            privateLabel="Private"
+          />
+          <VisibilityPicker
+            label="After Stream Ends"
+            value={postStreamVisibility}
+            onChange={setPostStreamVisibility}
+            publicLabel="Public Replay"
+            privateLabel="Private"
+          />
+        </div>
+
+        <div>
+          <label className={LABEL_CLASS} htmlFor="create-quality">
+            Stream Quality
+          </label>
+          <select
+            id="create-quality"
+            className={INPUT_CLASS}
+            value={quality}
+            onChange={(e) => setQuality(e.target.value as Quality)}
+          >
+            {(Object.keys(QUALITY_PRESETS) as Quality[]).map((q) => (
+              <option key={q} value={q}>
+                {QUALITY_PRESETS[q].label} — {QUALITY_PRESETS[q].description}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <button type="submit" disabled={creating} className={PRIMARY_BUTTON + " w-full"}>
+          {creating ? "Creating…" : "Generate Code & Schedule"}
+        </button>
+        <p className="text-center text-xs text-[#7F8B86]">
+          A unique 7-digit shareable link is generated automatically.
+        </p>
+      </form>
+    </section>
+  );
+}
+
+function ThumbnailPicker({
+  previewUrl,
+  url,
+  onUrlChange,
+  file,
+  onFileChange,
+}: {
+  previewUrl: string | null;
+  url: string;
+  onUrlChange: (value: string) => void;
+  file: File | null;
+  onFileChange: (file: File | null) => void;
+}) {
+  return (
+    <div>
+      <span className={LABEL_CLASS}>Event Thumbnail</span>
+      <div className="flex items-center gap-3">
+        <div className="flex h-16 w-24 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#2A302D] bg-[#0D0F0E]">
+          {previewUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={previewUrl} alt="Thumbnail preview" className="h-full w-full object-cover" />
+          ) : (
+            <ImageIcon className="h-5 w-5 text-[#4C5551]" />
+          )}
+        </div>
+        <div className="min-w-0 flex-1 space-y-2">
+          <input
+            className={INPUT_CLASS}
+            value={url}
+            onChange={(e) => onUrlChange(e.target.value)}
+            placeholder="Paste image URL…"
+          />
+          <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[#B8B8FF] hover:text-white">
+            <Upload className="h-3.5 w-3.5" />
+            {file ? file.name : "Upload image to Convex storage"}
+            <input
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const next = e.target.files?.[0] ?? null;
+                onFileChange(next);
+                if (next) onUrlChange("");
+                e.target.value = "";
+              }}
+            />
+          </label>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function VisibilityPicker({
+  label,
+  value,
+  onChange,
+  publicLabel,
+  privateLabel,
+}: {
+  label: string;
+  value: Visibility;
+  onChange: (value: Visibility) => void;
+  publicLabel: string;
+  privateLabel: string;
+}) {
+  return (
+    <div>
+      <span className={LABEL_CLASS}>{label}</span>
+      <div className="grid grid-cols-2 gap-1 rounded-lg border border-[#2A302D] bg-[#0D0F0E] p-1">
+        {(["public", "private"] as const).map((option) => (
+          <button
+            key={option}
+            type="button"
+            onClick={() => onChange(option)}
+            className={`rounded-md px-2 py-1.5 text-xs font-medium transition ${
+              value === option
+                ? "bg-[#0A08AB] text-white"
+                : "text-[#9BA5A0] hover:text-white"
+            }`}
+          >
+            {option === "public" ? publicLabel : privateLabel}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function SettingsEditor({
+  broadcast,
+  onSave,
+  onVisibilityChange,
+  onNotice,
+  uploadThumbnail,
+}: {
+  broadcast: Doc<"broadcasts">;
+  onSave: (args: SaveSettingsArgs) => Promise<unknown>;
+  onVisibilityChange: (args: {
+    code: string;
+    liveVisibility?: Visibility;
+    postStreamVisibility?: Visibility;
+  }) => Promise<unknown>;
+  onNotice: (message: string, kind?: NoticeKind) => void;
+  uploadThumbnail: (file: File) => Promise<string>;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [title, setTitle] = useState(broadcast.title);
+  const [description, setDescription] = useState(broadcast.description);
+  const [thumbnailUrl, setThumbnailUrl] = useState(broadcast.thumbnailUrl ?? "");
+  const [thumbnailFile, setThumbnailFile] = useState<File | null>(null);
+  const filePreview = useMemo(
+    () => (thumbnailFile ? URL.createObjectURL(thumbnailFile) : null),
+    [thumbnailFile],
+  );
+  useEffect(() => {
+    return () => {
+      if (filePreview) URL.revokeObjectURL(filePreview);
+    };
+  }, [filePreview]);
+  const [saving, setSaving] = useState(false);
+
+  const handleSave = async (e: FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const storedUrl = thumbnailFile ? await uploadThumbnail(thumbnailFile) : undefined;
+      await onSave({
+        code: broadcast.code,
+        title: title.trim(),
+        description: description.trim(),
+        thumbnailUrl: storedUrl || thumbnailUrl.trim() || undefined,
+        liveVisibility: broadcast.liveVisibility,
+        postStreamVisibility: broadcast.postStreamVisibility,
+      });
+      onNotice("Broadcast settings saved", "success");
+      setExpanded(false);
+    } catch (error) {
+      onNotice((error as Error).message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="overflow-hidden rounded-2xl border border-[#242A27] bg-[#121514]">
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        className="flex w-full items-center justify-between px-5 py-4 text-left"
+      >
+        <span className="flex items-center gap-2 text-sm font-semibold">
+          <Settings2 className="h-4 w-4 text-[#5B5BFF]" /> Event Settings &amp; Privacy
+        </span>
+        <span className="text-xs text-[#7F8B86]">{expanded ? "Hide" : "Edit"}</span>
+      </button>
+      {expanded && (
+        <form onSubmit={handleSave} className="space-y-4 border-t border-[#242A27] p-5">
+          <div>
+            <label className={LABEL_CLASS} htmlFor="edit-title">
+              Title
+            </label>
+            <input
+              id="edit-title"
+              className={INPUT_CLASS}
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className={LABEL_CLASS} htmlFor="edit-description">
+              Description
+            </label>
+            <textarea
+              id="edit-description"
+              rows={2}
+              className={INPUT_CLASS}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+            />
+          </div>
+          <ThumbnailPicker
+            previewUrl={filePreview || thumbnailUrl.trim() || null}
+            url={thumbnailUrl}
+            onUrlChange={(value) => {
+              setThumbnailUrl(value);
+              if (value) setThumbnailFile(null);
+            }}
+            file={thumbnailFile}
+            onFileChange={setThumbnailFile}
+          />
+          <div className="grid grid-cols-2 gap-3">
+            <VisibilityPicker
+              label="Live Visibility"
+              value={broadcast.liveVisibility}
+              onChange={(value) =>
+                onVisibilityChange({ code: broadcast.code, liveVisibility: value }).catch(
+                  (error: Error) => onNotice(error.message, "error"),
+                )
+              }
+              publicLabel="Public"
+              privateLabel="Private"
+            />
+            <VisibilityPicker
+              label="After Stream Ends"
+              value={broadcast.postStreamVisibility}
+              onChange={(value) =>
+                onVisibilityChange({ code: broadcast.code, postStreamVisibility: value }).catch(
+                  (error: Error) => onNotice(error.message, "error"),
+                )
+              }
+              publicLabel="Public Replay"
+              privateLabel="Private"
+            />
+          </div>
+          <button type="submit" disabled={saving} className={PRIMARY_BUTTON}>
+            {saving ? "Saving…" : "Save Settings"}
+          </button>
+        </form>
+      )}
+    </section>
+  );
+}

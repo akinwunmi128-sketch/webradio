@@ -1,0 +1,311 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import {
+  ConvexProvider,
+  ConvexReactClient,
+  useMutation,
+  useQuery,
+} from "convex/react";
+import {
+  CalendarClock,
+  Clock3,
+  EyeOff,
+  Image as ImageIcon,
+  Lock,
+  Radio,
+} from "lucide-react";
+import { api } from "@/convex/_generated/api";
+import { formatDateTime } from "@/lib/admin-constants";
+import { formatCountdown, getListenerId } from "@/lib/listener-utils";
+import EngagementBar from "./EngagementBar";
+import FallbackAudioPlayer from "./FallbackAudioPlayer";
+import LiveAudioPlayer from "./LiveAudioPlayer";
+import LiveChat from "./LiveChat";
+import ReplayAudioPlayer from "./ReplayAudioPlayer";
+import type { Quality } from "@/lib/admin-constants";
+
+type Props = {
+  code: string;
+};
+
+export default function BroadcastExperience({ code }: Props) {
+  const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
+  const [client, setClient] = useState<ConvexReactClient | null>(null);
+
+  useEffect(() => {
+    if (!convexUrl) return;
+    const convex = new ConvexReactClient(convexUrl);
+    queueMicrotask(() => setClient(convex));
+    return () => {
+      setClient(null);
+      void convex.close();
+    };
+  }, [convexUrl]);
+
+  if (!convexUrl) {
+    return (
+      <StatusScreen
+        title="Convex is not configured yet"
+        message="Run npx convex dev to generate NEXT_PUBLIC_CONVEX_URL in .env.local, then reload."
+      />
+    );
+  }
+
+  if (!client) {
+    return <StatusScreen title="Loading broadcast…" message="" />;
+  }
+
+  return (
+    <ConvexProvider client={client}>
+      <BroadcastContent code={code} />
+    </ConvexProvider>
+  );
+}
+
+function BroadcastContent({ code }: Props) {
+  const broadcast = useQuery(api.broadcasts.getByCode, { code });
+  const analytics = useQuery(
+    api.analytics.getByBroadcast,
+    broadcast ? { broadcastId: broadcast._id } : "skip",
+  );
+  const thumbnailUrl = useQuery(
+    api.storage.getThumbnailUrl,
+    broadcast?.thumbnailUrl ? { code } : "skip",
+  );
+  const heartbeat = useMutation(api.analytics.heartbeat);
+
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (broadcast?.status !== "live") return;
+    const listenerId = getListenerId();
+    const ping = () => {
+      void heartbeat({ broadcastId: broadcast._id, listenerId }).catch(
+        () => undefined,
+      );
+    };
+    ping();
+    const timer = setInterval(ping, 15_000);
+    return () => clearInterval(timer);
+  }, [broadcast?._id, broadcast?.status, heartbeat]);
+
+  if (broadcast === undefined) {
+    return <StatusScreen title="Loading broadcast…" message="" />;
+  }
+
+  if (broadcast === null) {
+    return (
+      <StatusScreen
+        title="Broadcast not found"
+        message={`No broadcast exists for code ${code}. Double-check the 7-digit code or return home.`}
+        action={{ href: "/", label: "Enter another code" }}
+      />
+    );
+  }
+
+  const isPrivateLive =
+    broadcast.status === "live" && broadcast.liveVisibility === "private";
+
+  if (isPrivateLive) {
+    return (
+      <StatusScreen
+        title="This live broadcast is private"
+        message="The broadcaster has made this live stream private."
+        action={{ href: "/", label: "Back to WebRadio" }}
+      />
+    );
+  }
+
+  const countdownMs = Math.max(0, broadcast.scheduledFor - now);
+
+  return (
+    <main className="min-h-screen flex-1 bg-[#0D0F0E] text-white">
+      <header className="border-b border-[#222825] bg-[#0D0F0E]/95">
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
+          <Link href="/" className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0A08AB]">
+              <Radio className="h-4 w-4" />
+            </span>
+            <span className="text-sm font-semibold tracking-tight">WebRadio</span>
+          </Link>
+          <span className="rounded-full border border-[#2A302D] bg-[#151918] px-3 py-1 font-mono text-xs text-[#9BA5A0]">
+            /{broadcast.code}
+          </span>
+        </div>
+      </header>
+
+      <div className="mx-auto max-w-5xl space-y-5 px-4 py-6 sm:px-6 sm:py-8">
+        {/* Event header */}
+        <section className="overflow-hidden rounded-2xl border border-[#242A27] bg-[#121514]">
+          <div className="h-1 w-full bg-gradient-to-r from-[#0A08AB] via-[#0000C4] to-[#5B5BFF]" />
+          <div className="grid gap-5 p-5 sm:grid-cols-[210px_minmax(0,1fr)] sm:p-6">
+            <div className="flex aspect-video items-center justify-center overflow-hidden rounded-xl border border-[#242A27] bg-[#0D0F0E]">
+              {thumbnailUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={thumbnailUrl}
+                  alt={broadcast.title}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <ImageIcon className="h-8 w-8 text-[#4C5551]" />
+              )}
+            </div>
+            <div className="flex flex-col justify-center">
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusPill status={broadcast.status} />
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2A302D] bg-[#161A18] px-2.5 py-0.5 text-[11px] text-[#9BA5A0]">
+                  {broadcast.liveVisibility === "private" ? (
+                    <EyeOff className="h-3 w-3" />
+                  ) : null}
+                  {broadcast.status === "ended"
+                    ? `Replay: ${broadcast.postStreamVisibility}`
+                    : `Live: ${broadcast.liveVisibility}`}
+                </span>
+              </div>
+              <h1 className="mt-3 text-2xl font-semibold tracking-tight sm:text-3xl">
+                {broadcast.title}
+              </h1>
+              {broadcast.description && (
+                <p className="mt-2 text-sm leading-relaxed text-[#A6AFAB]">
+                  {broadcast.description}
+                </p>
+              )}
+              <p className="mt-3 flex items-center gap-1.5 text-xs text-[#7F8B86]">
+                <CalendarClock className="h-3.5 w-3.5" />
+                {formatDateTime(broadcast.scheduledFor)}
+              </p>
+            </div>
+          </div>
+        </section>
+
+        {/* Engagement + shared live analytics */}
+        <EngagementBar
+          broadcastId={broadcast._id}
+          title={broadcast.title}
+          analytics={analytics}
+        />
+
+        {/* Lifecycle state */}
+        {broadcast.status === "scheduled" && (
+          <div className="space-y-5">
+            <section className="rounded-2xl border border-[#2A302D] bg-gradient-to-b from-[#141722] to-[#0E1014] p-6 text-center">
+              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#9BA5A0]">
+                Starts in
+              </p>
+              <div className="mt-3 font-mono text-4xl font-semibold tracking-widest text-white sm:text-5xl">
+                {formatCountdown(countdownMs)}
+              </div>
+              <p className="mt-2 text-xs text-[#7F8B86]">DD:HH:MM:SS</p>
+            </section>
+            <FallbackAudioPlayer src={broadcast.fallbackUrl || "/fallback.mp3"} />
+          </div>
+        )}
+
+        {broadcast.status === "live" && (
+          <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
+            <LiveAudioPlayer
+              code={broadcast.code}
+              broadcastQuality={broadcast.quality as Quality}
+            />
+            <LiveChat broadcastId={broadcast._id} />
+          </div>
+        )}
+
+        {broadcast.status === "ended" &&
+          (broadcast.postStreamVisibility === "private" ? (
+            <StatusScreen
+              title="This broadcast replay is private"
+              message="The broadcaster has restricted the recording for this event."
+            />
+          ) : (
+            <ReplayAudioPlayer
+              broadcastId={broadcast._id}
+              recordingUrl={broadcast.recordingUrl}
+              expiresAt={broadcast.expiresAt}
+            />
+          ))}
+
+        {broadcast.status === "expired" && (
+          <StatusScreen
+            title="This 3-week replay window has ended"
+            message="The recording is no longer available. Thanks for listening!"
+            action={{ href: "/", label: "Back to WebRadio" }}
+          />
+        )}
+
+        <footer className="pb-6 pt-2 text-center text-xs text-[#69726E]">
+          Broadcaster?{" "}
+          <Link
+            href="/admin"
+            className="text-[#9BA5A0] underline-offset-4 hover:text-white hover:underline"
+          >
+            Open Studio
+          </Link>
+        </footer>
+      </div>
+    </main>
+  );
+}
+
+function StatusPill({ status }: { status: "scheduled" | "live" | "ended" | "expired" }) {
+  const styles = {
+    scheduled: "border-[#2A302D] bg-[#1B201E] text-[#C2CBC7]",
+    live: "border-red-500/40 bg-red-500/15 text-red-300",
+    ended: "border-[#0A08AB] bg-[#0A08AB]/25 text-[#B8B8FF]",
+    expired: "border-[#2A302D] bg-[#121514] text-[#7F8B86]",
+  } as const;
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider ${styles[status]}`}
+    >
+      {status === "live" && (
+        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-400" />
+      )}
+      {status}
+    </span>
+  );
+}
+
+function StatusScreen({
+  title,
+  message,
+  action,
+}: {
+  title: string;
+  message: string;
+  action?: { href: string; label: string };
+}) {
+  return (
+    <main className="flex min-h-screen flex-1 items-center justify-center bg-[#0D0F0E] px-5 py-12 text-white">
+      <div className="w-full max-w-md rounded-2xl border border-[#242A27] bg-[#121514] p-8 text-center">
+        <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-[#0A08AB] text-white">
+          {title.includes("private") ? (
+            <Lock className="h-5 w-5" />
+          ) : title.includes("replay window") ? (
+            <Clock3 className="h-5 w-5" />
+          ) : (
+            <Radio className="h-5 w-5" />
+          )}
+        </span>
+        <h1 className="mt-5 text-xl font-semibold">{title}</h1>
+        {message && <p className="mt-2 text-sm text-[#9BA5A0]">{message}</p>}
+        {action && (
+          <Link
+            href={action.href}
+            className="mt-6 inline-flex items-center justify-center rounded-lg bg-[#0A08AB] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#0000C4]"
+          >
+            {action.label}
+          </Link>
+        )}
+      </div>
+    </main>
+  );
+}
