@@ -26,6 +26,7 @@ import { formatCountdown, getListenerId } from "@/lib/listener-utils";
 import CommunityPanel from "./CommunityPanel";
 import EngagementBar from "./EngagementBar";
 import AnnouncementBanner from "./AnnouncementBanner";
+import SpotifyEmbed from "./SpotifyEmbed";
 import FallbackAudioPlayer from "./FallbackAudioPlayer";
 import LiveAudioPlayer from "./LiveAudioPlayer";
 import OffAirRadioPlayer from "./OffAirRadioPlayer";
@@ -45,6 +46,7 @@ const LISTENER_TOUR_STEPS: TourStep[] = [
   { target: "listener-counters", title: "Compact Listener Counters", body: "Likes, downloads, shares, comments, and active listeners appear as compact icon and number counters." },
   { target: "playback-speed", title: "Playback Speed", body: "Speed controls are available for Premieres and Off-Air music. Live broadcasts stay at real-time speed." },
   { target: "announcement-banner", title: "Broadcaster Announcements", body: "Read the broadcaster's event or station message here. Temporary notices dismiss after their chosen time and can be closed sooner." },
+  { target: "spotify-embed", title: "Spotify Embed", body: "This collapsible player plays directly through Spotify and is separate from the station live stream." },
   { target: "auto-roll-tip", title: "Automatic Event Changes", body: "No refresh needed—live events and premieres start automatically here." },
   {
     target: "live-chat",
@@ -170,6 +172,9 @@ function BroadcastContent({ code }: Props) {
     <OffAirRadioPlayer
       tracks={fallbackPlaylist!.tracks}
       shuffle={fallbackPlaylist!.shuffle}
+      loop={fallbackPlaylist!.loop}
+      startedAt={fallbackPlaylist!.startedAt}
+      totalDurationMs={fallbackPlaylist!.totalDurationMs}
     />
   ) : null;
   const hasReplayAudio =
@@ -256,6 +261,7 @@ function BroadcastContent({ code }: Props) {
         />
 
         <AnnouncementBanner message={broadcast.announcement} durationMode={broadcast.announcementDurationMode} durationMs={broadcast.announcementDurationMs} scope={broadcast.announcementScope} />
+        <div data-tour="spotify-embed"><SpotifyEmbed url={broadcast.spotifyUrl} /></div>
         <SiteTip id="listener-player" tourTarget="auto-roll-tip">No refresh needed—live events and premieres start automatically here.</SiteTip>
 
         {/* Lifecycle state */}
@@ -310,6 +316,7 @@ function BroadcastContent({ code }: Props) {
               recordingUrl={broadcast.recordingUrl}
               expiresAt={broadcast.expiresAt}
               allowDownload={broadcast.allowDownload === true}
+              loop={broadcast.loop}
               onCurrentTimeChange={(seconds) => setReplayTimeMs(seconds * 1000)}
             />
           ) : (
@@ -318,6 +325,7 @@ function BroadcastContent({ code }: Props) {
                 broadcastId={broadcast._id}
                 expiresAt={broadcast.expiresAt}
                 allowDownload={broadcast.allowDownload === true}
+                loop={broadcast.loop}
               />
             )
           ))}

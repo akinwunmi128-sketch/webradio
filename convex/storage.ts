@@ -1,8 +1,9 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
-import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { requireBroadcastOwner } from "./broadcasts";
+import { internal } from "./_generated/api";
 
 // Convex storage IDs are opaque base64url-like strings without URL punctuation.
 const STORAGE_ID_PATTERN = /^[A-Za-z0-9_-]{20,}$/;
@@ -310,13 +311,18 @@ export const toggleFallbackShuffle = mutation({
 export const getFallbackPlaylist = query({
   args: { code: v.optional(v.string()), slug: v.optional(v.string()) },
   handler: async (ctx, args): Promise<{
-    tracks: Array<{ id: string; name: string; streamUrl: string }>;
+    tracks: Array<{ id: string; name: string; streamUrl: string; durationMs?: number }>;
     enabled: boolean;
     shuffle: boolean;
+    loop?: boolean;
+    startedAt?: number | null;
+    totalDurationMs?: number;
   }> => {
     let playlist: Doc<"stations">["fallbackPlaylist"] | undefined;
     let enabled = false;
     let shuffle = false;
+    let playlistId: Id<"playlists"> | undefined;
+    let storageId: Id<"_storage"> | undefined;
 
     if (args.slug) {
       const station = await ctx.db
@@ -326,6 +332,8 @@ export const getFallbackPlaylist = query({
       playlist = station?.fallbackPlaylist;
       enabled = station?.fallbackEnabled === true;
       shuffle = station?.fallbackShuffle === true;
+      playlistId = station?.offAirFallbackPlaylistId;
+      storageId = station?.offAirFallbackStorageId;
     } else if (args.code) {
       const broadcast = await ctx.db
         .query("broadcasts")
@@ -334,6 +342,23 @@ export const getFallbackPlaylist = query({
       playlist = broadcast?.fallbackPlaylist;
       enabled = broadcast?.fallbackEnabled === true;
       shuffle = broadcast?.fallbackShuffle === true;
+      playlistId = broadcast?.offAirFallbackPlaylistId;
+      storageId = broadcast?.offAirFallbackStorageId;
+    }
+
+    if (playlistId) {
+      const saved = await ctx.db.get(playlistId);
+      let savedTracks = await ctx.db.query("playlistTracks").withIndex("by_playlistId_order", q => q.eq("playlistId", playlistId!)).collect();
+      if (storageId) savedTracks = savedTracks.filter(track => track.storageId === storageId);
+      if (!storageId && saved?.shuffle) savedTracks.sort((a, b) => stablePlaylistKey(`${playlistId}:${a.storageId}`) - stablePlaylistKey(`${playlistId}:${b.storageId}`));
+      return {
+        tracks: savedTracks.map(track => ({ id: track.storageId as string, name: track.name, durationMs: track.durationMs, streamUrl: `/api/fallback-stream/${track.storageId}` })),
+        enabled: enabled && (!saved?.scheduledFor || !!saved.startedAt),
+        shuffle: storageId ? false : (saved?.shuffle ?? shuffle),
+        loop: storageId ? true : (saved?.loop ?? true),
+        startedAt: saved?.startedAt ?? null,
+        totalDurationMs: storageId ? (savedTracks[0]?.durationMs ?? 0) : (saved?.totalDurationMs ?? 0),
+      };
     }
 
     return {
@@ -342,10 +367,165 @@ export const getFallbackPlaylist = query({
         .map((track) => ({
           id: track.storageId as string,
           name: track.name,
+          durationMs: track.durationMs,
           streamUrl: `/api/fallback-stream/${track.storageId}`,
         })),
       enabled,
       shuffle,
+      loop: true,
+    };
+  },
+});
+
+async function requireOwnedPlaylist(ctx: MutationCtx, playlistId: Id<"playlists">) {
+  const userId = await getAuthUserId(ctx);
+  if (!userId) throw new ConvexError("Authentication required");
+  const playlist = await ctx.db.get(playlistId);
+  if (!playlist || playlist.ownerId !== userId) throw new ConvexError("Playlist not found or not owned by you");
+  return playlist;
+}
+
+function stablePlaylistKey(value: string) {
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i++) hash = Math.imul(hash ^ value.charCodeAt(i), 16777619);
+  return hash >>> 0;
+}
+
+/** Create a named audio folder owned by the broadcaster. */
+export const createPlaylist = mutation({
+  args: { code: v.string(), name: v.string() },
+  handler: async (ctx, args) => {
+    const { userId, broadcast } = await requireBroadcastOwner(ctx, args.code);
+    const name = args.name.trim().slice(0, 80);
+    if (!name) throw new ConvexError("Enter a playlist name");
+    const now = Date.now();
+    return await ctx.db.insert("playlists", {
+      ownerId: userId,
+      stationId: broadcast.stationId,
+      name,
+      loop: true,
+      shuffle: false,
+      totalDurationMs: 0,
+      createdAt: now,
+      updatedAt: now,
+    });
+  },
+});
+
+export const listPlaylists = query({
+  args: {},
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) return [];
+    const rows = await ctx.db.query("playlists").withIndex("by_ownerId", q => q.eq("ownerId", userId)).order("desc").take(50);
+    return await Promise.all(rows.map(async playlist => ({
+      ...playlist,
+      tracks: (await ctx.db.query("playlistTracks").withIndex("by_playlistId_order", q => q.eq("playlistId", playlist._id)).collect()).map(track => ({
+        id: track.storageId as string,
+        name: track.name,
+        order: track.order,
+        durationMs: track.durationMs,
+        streamUrl: `/api/fallback-stream/${track.storageId}`,
+      })),
+    })));
+  },
+});
+
+export const addPlaylistTrack = mutation({
+  args: { playlistId: v.id("playlists"), storageId: v.id("_storage"), name: v.string(), durationMs: v.number() },
+  handler: async (ctx, args) => {
+    const playlist = await requireOwnedPlaylist(ctx, args.playlistId);
+    const tracks = await ctx.db.query("playlistTracks").withIndex("by_playlistId_order", q => q.eq("playlistId", playlist._id)).collect();
+    const durationMs = Math.max(1, Math.round(args.durationMs));
+    await ctx.db.insert("playlistTracks", {
+      playlistId: playlist._id,
+      storageId: args.storageId,
+      name: args.name.trim() || "Untitled audio",
+      order: tracks.length,
+      durationMs,
+    });
+    await ctx.db.patch(playlist._id, { totalDurationMs: playlist.totalDurationMs + durationMs, updatedAt: Date.now() });
+    return tracks.length + 1;
+  },
+});
+
+export const updatePlaylistPlayback = mutation({
+  args: { playlistId: v.id("playlists"), loop: v.optional(v.boolean()), shuffle: v.optional(v.boolean()), start: v.optional(v.boolean()), scheduledFor: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const playlist = await requireOwnedPlaylist(ctx, args.playlistId);
+    const tracks = await ctx.db.query("playlistTracks").withIndex("by_playlistId_order", q => q.eq("playlistId", playlist._id)).take(1);
+    if ((args.start || args.scheduledFor !== undefined) && tracks.length === 0) throw new ConvexError("Upload audio before starting a playlist");
+    const now = Date.now();
+    if (args.scheduledFor !== undefined) {
+      await ctx.db.patch(playlist._id, { loop: args.loop ?? playlist.loop, shuffle: args.shuffle ?? playlist.shuffle, scheduledFor: args.scheduledFor, startedAt: undefined, updatedAt: now });
+      await ctx.scheduler.runAt(Math.max(now, args.scheduledFor), internal.storage.startScheduledPlaylist, { playlistId: playlist._id, scheduledFor: args.scheduledFor });
+    } else {
+      await ctx.db.patch(playlist._id, { loop: args.loop ?? playlist.loop, shuffle: args.shuffle ?? playlist.shuffle, startedAt: args.start ? now : playlist.startedAt, scheduledFor: args.start ? undefined : playlist.scheduledFor, updatedAt: now });
+    }
+    return playlist._id;
+  },
+});
+
+export const startScheduledPlaylist = internalMutation({
+  args: { playlistId: v.id("playlists"), scheduledFor: v.number() },
+  handler: async (ctx, args) => {
+    const playlist = await ctx.db.get(args.playlistId);
+    if (!playlist || playlist.scheduledFor !== args.scheduledFor) return false;
+    await ctx.db.patch(playlist._id, { startedAt: args.scheduledFor, scheduledFor: undefined, updatedAt: Date.now() });
+    return true;
+  },
+});
+
+export const setOffAirFallback = mutation({
+  args: { code: v.string(), playlistId: v.optional(v.id("playlists")), storageId: v.optional(v.id("_storage")) },
+  handler: async (ctx, args) => {
+    const { broadcast, userId } = await requireBroadcastOwner(ctx, args.code);
+    let selectedPlaylistId = args.playlistId;
+    if (args.playlistId) {
+      const playlist = await requireOwnedPlaylist(ctx, args.playlistId);
+      if (playlist.ownerId !== userId) throw new ConvexError("Playlist is not yours");
+      if ((await ctx.db.query("playlistTracks").withIndex("by_playlistId_order", q => q.eq("playlistId", args.playlistId!)).take(1)).length === 0) {
+        throw new ConvexError("Upload audio before choosing this playlist as a fallback");
+      }
+    }
+    if (args.storageId) {
+      const track = await ctx.db.query("playlistTracks").withIndex("by_storageId", q => q.eq("storageId", args.storageId!)).first();
+      const ownerPlaylist = track ? await ctx.db.get(track.playlistId) : null;
+      if (!track || ownerPlaylist?.ownerId !== userId) throw new ConvexError("Uploaded audio not found");
+      selectedPlaylistId = track.playlistId;
+    }
+    if (selectedPlaylistId) {
+      const saved = await ctx.db.get(selectedPlaylistId);
+      if (saved && !saved.startedAt && !saved.scheduledFor) {
+        await ctx.db.patch(saved._id, { startedAt: Date.now(), updatedAt: Date.now() });
+      }
+    }
+    const station = broadcast.stationId ? await ctx.db.get(broadcast.stationId) : null;
+    if (station) {
+      await ctx.db.patch(station._id, { offAirFallbackPlaylistId: selectedPlaylistId, offAirFallbackStorageId: args.storageId, fallbackEnabled: Boolean(selectedPlaylistId || args.storageId), updatedAt: Date.now() });
+    } else {
+      await ctx.db.patch(broadcast._id, { offAirFallbackPlaylistId: selectedPlaylistId, offAirFallbackStorageId: args.storageId, fallbackEnabled: Boolean(selectedPlaylistId || args.storageId) });
+    }
+    return selectedPlaylistId ?? args.storageId ?? null;
+  },
+});
+
+/** Public playback data for a selected uploaded playlist. */
+export const getPlaylistPlayback = query({
+  args: { playlistId: v.id("playlists"), storageId: v.optional(v.id("_storage")) },
+  handler: async (ctx, args) => {
+    const playlist = await ctx.db.get(args.playlistId);
+    if (!playlist) return null;
+    let tracks = await ctx.db.query("playlistTracks").withIndex("by_playlistId_order", q => q.eq("playlistId", playlist._id)).collect();
+    if (args.storageId) tracks = tracks.filter(track => track.storageId === args.storageId);
+    return {
+      name: playlist.name,
+      startedAt: playlist.startedAt ?? null,
+      scheduledFor: playlist.scheduledFor ?? null,
+      totalDurationMs: args.storageId ? (tracks[0]?.durationMs ?? 0) : playlist.totalDurationMs,
+      loop: args.storageId ? true : playlist.loop,
+      shuffle: args.storageId ? false : playlist.shuffle,
+      tracks: tracks.map(track => ({ id: track.storageId as string, name: track.name, durationMs: track.durationMs, streamUrl: `/api/fallback-stream/${track.storageId}` })),
     };
   },
 });
@@ -360,7 +540,13 @@ export const getFallbackStreamSource = query({
   handler: async (ctx, args) => {
     const stations = await ctx.db.query("stations").collect();
     const broadcasts = await ctx.db.query("broadcasts").collect();
+    const playlistTrack = await ctx.db.query("playlistTracks").withIndex("by_storageId", q => q.eq("storageId", args.storageId)).first();
+    const playlistSelected = playlistTrack && (
+      stations.some(station => station.offAirFallbackPlaylistId === playlistTrack.playlistId && (!station.offAirFallbackStorageId || station.offAirFallbackStorageId === args.storageId)) ||
+      broadcasts.some(broadcast => broadcast.offAirFallbackPlaylistId === playlistTrack.playlistId && (!broadcast.offAirFallbackStorageId || broadcast.offAirFallbackStorageId === args.storageId))
+    );
     const allowed =
+      Boolean(playlistSelected) ||
       stations.some((s) =>
         s.fallbackPlaylist?.some((track) => track.storageId === args.storageId),
       ) ||

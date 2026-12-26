@@ -119,6 +119,26 @@ const STUDIO_TOUR_STEPS: TourStep[] = [
     body: "Upload and order tracks that loop automatically on your station link whenever you are off-air.",
   },
   {
+    target: "overnight-playlists",
+    title: "Overnight folders and playlists",
+    body: "Upload a batch of files or a whole folder, then start it now or schedule unattended playback. Track durations and start time let listeners sync in automatically.",
+  },
+  {
+    target: "overnight-playlists",
+    title: "Choose your Off-Air Fallback",
+    body: "Mark one uploaded track or the entire playlist as the Off-Air Fallback. The station uses it whenever no live event or Premiere is active.",
+  },
+  {
+    target: "spotify-link",
+    title: "Spotify links and embeds",
+    body: "Paste a Spotify track, album, or playlist URL to show an embed. It plays directly through Spotify; tab audio capture is the option mixed into your LiveKit broadcast.",
+  },
+  {
+    target: "system-audio",
+    title: "Mix Spotify tab audio live",
+    body: "Share a tab or desktop with audio enabled to mix it through the Studio processing chain and LiveKit while you are connected.",
+  },
+  {
     target: "eq-controls",
     title: "3-Band Equalizer",
     body: "Shape Low (250 Hz), Mid (1 kHz), and High (4 kHz) from -12 to +12 dB in real time on both the live stream and replay.",
@@ -138,6 +158,7 @@ type SaveSettingsArgs = {
   liveVisibility: Visibility;
   postStreamVisibility: Visibility;
   allowDownload?: boolean;
+  spotifyUrl?: string;
 };
 
 export default function AdminPage() {
@@ -451,6 +472,7 @@ function AdminStudio() {
         )}
 
         <StationLinkCard
+          key={`${myStation?._id ?? "unclaimed"}-${myStation?.updatedAt ?? 0}`}
           station={myStation}
           defaultDisplayName={viewer?.name || viewer?.email?.split("@")[0] || "My Station"}
           onNotice={showNotice}
@@ -802,6 +824,9 @@ function AdminStudio() {
                   broadcast={selected}
                   onNotice={showNotice}
                 />
+                <SiteTip id="overnight-playlist">Upload one long audio file, multiple tracks, or a folder; start it now or schedule unattended playback.</SiteTip>
+                <SiteTip id="offair-fallback">Set one uploaded track or the whole playlist as your Off-Air Fallback for automatic station playback.</SiteTip>
+                <SiteTip id="spotify-tab-audio">Tab audio mixes into the live broadcast while you are connected. A Spotify embed plays directly through Spotify for listeners.</SiteTip>
 
                 <ModerationPanel
                   key={`moderation-${selected.code}`}
@@ -1274,6 +1299,7 @@ function SettingsEditor({
     };
   }, [filePreview]);
   const [allowDownload, setAllowDownload] = useState(broadcast.allowDownload === true);
+  const [spotifyUrl, setSpotifyUrl] = useState(broadcast.spotifyUrl ?? "");
   const [saving, setSaving] = useState(false);
 
   const handleSave = async (e: FormEvent) => {
@@ -1289,6 +1315,7 @@ function SettingsEditor({
         liveVisibility: broadcast.liveVisibility,
         postStreamVisibility: broadcast.postStreamVisibility,
         allowDownload,
+        spotifyUrl,
       });
       onNotice("Broadcast settings saved", "success");
       setExpanded(false);
@@ -1335,6 +1362,11 @@ function SettingsEditor({
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />
+          </div>
+          <div data-tour="spotify-link">
+            <label className={LABEL_CLASS} htmlFor="edit-spotify-url">Spotify track / album / playlist URL</label>
+            <input id="edit-spotify-url" type="url" className={INPUT_CLASS} value={spotifyUrl} onChange={e => setSpotifyUrl(e.target.value)} placeholder="https://open.spotify.com/track/…" />
+            <p className="mt-1 text-[11px] text-[#7F8B86]">Listener embeds open and play directly through Spotify.</p>
           </div>
           <ThumbnailPicker
             previewUrl={filePreview || thumbnailUrl.trim() || null}
@@ -1401,6 +1433,7 @@ function StationLinkCard({
   const claimStation = useMutation(api.stations.claimStation);
   const [slugInput, setSlugInput] = useState("");
   const [displayName, setDisplayName] = useState("");
+  const [spotifyUrl, setSpotifyUrl] = useState(station?.spotifyUrl ?? "");
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -1423,6 +1456,7 @@ function StationLinkCard({
       await claimStation({
         slug: effectiveSlug,
         displayName: effectiveName.trim() || undefined,
+        spotifyUrl: spotifyUrl.trim(),
       });
       setSlugInput("");
       setDisplayName("");
@@ -1508,6 +1542,10 @@ function StationLinkCard({
                   : availability.reason || "Unavailable"}
               </p>
             )}
+          </div>
+          <div data-tour="spotify-link" className="min-w-[220px] flex-1">
+            <label className={LABEL_CLASS} htmlFor="station-spotify-url">Station Spotify Embed</label>
+            <input id="station-spotify-url" type="url" className={INPUT_CLASS} value={spotifyUrl} onChange={e => setSpotifyUrl(e.target.value)} placeholder="https://open.spotify.com/playlist/…" />
           </div>
           <button
             type="submit"

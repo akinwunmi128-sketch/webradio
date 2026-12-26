@@ -10,6 +10,7 @@ type Props = {
   streamUrl: string;
   title: string;
   startedAt?: number;
+  loop?: boolean;
   allowDownload?: boolean;
   downloadUrl?: string | null;
 };
@@ -18,6 +19,7 @@ export default function PremiereSyncPlayer({
   streamUrl,
   title,
   startedAt,
+  loop = false,
   allowDownload = false,
   downloadUrl,
 }: Props) {
@@ -38,11 +40,16 @@ export default function PremiereSyncPlayer({
     if (audioRef.current) audioRef.current.playbackRate = speed;
   }, [speed]);
 
+  useEffect(() => {
+    if (audioRef.current) audioRef.current.loop = loop;
+  }, [loop]);
+
   const syncToLiveOffset = () => {
     const audio = audioRef.current;
     if (!audio || !startedAt) return;
-    const elapsedSec = Math.max(0, (Date.now() - startedAt) / 1000);
+    let elapsedSec = Math.max(0, (Date.now() - startedAt) / 1000);
     if (Number.isFinite(audio.duration) && audio.duration > 0) {
+      if (loop) elapsedSec %= audio.duration;
       if (elapsedSec >= audio.duration) {
         setEnded(true);
         audio.pause();

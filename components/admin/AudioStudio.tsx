@@ -126,7 +126,7 @@ const AudioStudio = forwardRef<AudioStudioHandle, Props>(function AudioStudio(
   const [fileCurrentTime, setFileCurrentTime] = useState(0);
   const [fileEnded, setFileEnded] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [loop, setLoop] = useState(false);
+  const [loop, setLoop] = useState(broadcast.loop ?? false);
   const [speed, setSpeed] = useState(broadcast.playbackSpeed ?? 1);
   const [eqLow, setEqLow] = useState(broadcast.eqLow ?? 0);
   const [eqMid, setEqMid] = useState(broadcast.eqMid ?? 0);
@@ -136,6 +136,7 @@ const AudioStudio = forwardRef<AudioStudioHandle, Props>(function AudioStudio(
   const [noiseReduction, setNoiseReduction] = useState(true);
   const [compression, setCompression] = useState(true);
   const [limiting, setLimiting] = useState(true);
+  const [systemAudioEnabled, setSystemAudioEnabled] = useState(false);
   const [replayUpload, setReplayUpload] = useState<{
     status: "idle" | "uploading" | "ready" | "error";
     message: string;
@@ -156,6 +157,8 @@ const AudioStudio = forwardRef<AudioStudioHandle, Props>(function AudioStudio(
   const streamDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
   const monitorGainRef = useRef<GainNode | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
+  const systemAudioStreamRef = useRef<MediaStream | null>(null);
+  const systemAudioSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const fileSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
@@ -533,6 +536,43 @@ const AudioStudio = forwardRef<AudioStudioHandle, Props>(function AudioStudio(
     setMicReady(false);
   }, []);
 
+  const stopSystemAudio = useCallback(() => {
+    systemAudioSourceRef.current?.disconnect();
+    systemAudioSourceRef.current = null;
+    systemAudioStreamRef.current?.getTracks().forEach(track => track.stop());
+    systemAudioStreamRef.current = null;
+    setSystemAudioEnabled(false);
+  }, []);
+
+  const toggleSystemAudio = async () => {
+    if (systemAudioEnabled) { stopSystemAudio(); return; }
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      onNotice("Tab or desktop audio capture is not supported in this browser", "error");
+      return;
+    }
+    try {
+      const ctx = ensureGraph();
+      if (ctx.state === "suspended") await ctx.resume();
+      const captured = await navigator.mediaDevices.getDisplayMedia({ audio: true, video: true });
+      const audioTracks = captured.getAudioTracks();
+      captured.getVideoTracks().forEach(track => track.stop());
+      if (audioTracks.length === 0) {
+        captured.getTracks().forEach(track => track.stop());
+        throw new Error("Select a tab or desktop source with audio sharing enabled");
+      }
+      const audioOnly = new MediaStream(audioTracks);
+      const source = ctx.createMediaStreamSource(audioOnly);
+      source.connect(compressorRef.current!);
+      systemAudioStreamRef.current = audioOnly;
+      systemAudioSourceRef.current = source;
+      audioTracks[0].onended = stopSystemAudio;
+      setSystemAudioEnabled(true);
+      onNotice("Tab / desktop audio is mixed into the processed LiveKit stream", "success");
+    } catch (error) {
+      onNotice(`System audio capture failed: ${(error as Error).message}`, "error");
+    }
+  };
+
   const clearFile = useCallback(() => {
     const audio = audioElRef.current;
     if (audio) {
@@ -774,6 +814,7 @@ const AudioStudio = forwardRef<AudioStudioHandle, Props>(function AudioStudio(
       }
       releaseWakeLock();
       releaseMic();
+      stopSystemAudio();
       audioElRef.current?.pause();
       setIsLive(false);
       onLiveChanged(null);
@@ -805,6 +846,8 @@ const AudioStudio = forwardRef<AudioStudioHandle, Props>(function AudioStudio(
       micSourceRef.current?.disconnect();
       fileSourceRef.current?.disconnect();
       micStreamRef.current?.getTracks().forEach((track) => track.stop());
+      systemAudioSourceRef.current?.disconnect();
+      systemAudioStreamRef.current?.getTracks().forEach(track => track.stop());
       if (fileUrlRef.current) URL.revokeObjectURL(fileUrlRef.current);
       void ctxRef.current?.close().catch(() => undefined);
     };
@@ -986,6 +1029,12 @@ const AudioStudio = forwardRef<AudioStudioHandle, Props>(function AudioStudio(
               className="mt-1.5 w-full accent-[#3B3BF5]"
             />
           </div>
+          <div data-tour="system-audio" className="mt-4 rounded-lg border border-[#2A302D] bg-[#121514] p-3">
+            <button type="button" onClick={() => void toggleSystemAudio()} className={SECONDARY_BUTTON + " w-full justify-center"}>
+              <Radio className="h-4 w-4" /> {systemAudioEnabled ? "Stop Tab / Desktop Audio" : "Share System / Tab Audio (Spotify, etc.)"}
+            </button>
+            <p className="mt-2 text-[11px] leading-relaxed text-[#7F8B86]">Choose a browser tab or desktop source and enable its audio checkbox. Only audio enters the processed LiveKit mix; captured video is discarded.</p>
+          </div>
         </div>
         )}
 
@@ -1064,7 +1113,11 @@ const AudioStudio = forwardRef<AudioStudioHandle, Props>(function AudioStudio(
             </button>
             <button
               type="button"
-              onClick={() => setLoop((v) => !v)}
+              onClick={() => {
+                const next = !loop;
+                setLoop(next);
+                updateSettings({ code: broadcast.code, loop: next }).catch((error: Error) => onNotice(error.message, "error"));
+              }}
               className={SECONDARY_BUTTON}
               aria-pressed={loop}
             >

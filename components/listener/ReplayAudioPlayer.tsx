@@ -24,6 +24,7 @@ type Props = {
   recordingUrl?: string;
   expiresAt?: number;
   allowDownload?: boolean;
+  loop?: boolean;
   onCurrentTimeChange?: (seconds: number) => void;
 };
 
@@ -32,6 +33,7 @@ export default function ReplayAudioPlayer({
   recordingUrl,
   expiresAt,
   allowDownload = false,
+  loop = false,
   onCurrentTimeChange,
 }: Props) {
   const incrementReplayCount = useMutation(api.analytics.incrementReplayCount);
@@ -125,6 +127,7 @@ export default function ReplayAudioPlayer({
       <audio
         ref={audioRef}
         src={recordingUrl}
+        loop={loop}
         preload="metadata"
         controlsList={allowDownload ? undefined : "nodownload noplaybackrate"}
         onContextMenu={!allowDownload ? (e) => e.preventDefault() : undefined}

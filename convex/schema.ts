@@ -20,6 +20,7 @@ const fallbackTrack = v.object({
   storageId: v.id("_storage"),
   name: v.string(),
   order: v.number(),
+  durationMs: v.optional(v.number()),
 });
 
 export default defineSchema({
@@ -37,6 +38,9 @@ export default defineSchema({
     fallbackPlaylist: v.optional(v.array(fallbackTrack)),
     fallbackEnabled: v.optional(v.boolean()),
     fallbackShuffle: v.optional(v.boolean()),
+    offAirFallbackPlaylistId: v.optional(v.id("playlists")),
+    offAirFallbackStorageId: v.optional(v.id("_storage")),
+    spotifyUrl: v.optional(v.string()),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
@@ -64,6 +68,8 @@ export default defineSchema({
     premiereDurationMs: v.optional(v.number()),
     quality: v.union(v.literal("low"), v.literal("standard"), v.literal("high")),
     thumbnailUrl: v.optional(v.string()), // Convex storage ID or external image URL
+    spotifyUrl: v.optional(v.string()),
+    loop: v.optional(v.boolean()),
     announcement: v.optional(v.string()),
     announcementScope: v.optional(v.union(v.literal("event"), v.literal("station"))),
     announcementDurationMode: v.optional(v.union(v.literal("permanent"), v.literal("temporary"))),
@@ -78,6 +84,8 @@ export default defineSchema({
     fallbackPlaylist: v.optional(v.array(fallbackTrack)),
     fallbackEnabled: v.optional(v.boolean()),
     fallbackShuffle: v.optional(v.boolean()),
+    offAirFallbackPlaylistId: v.optional(v.id("playlists")),
+    offAirFallbackStorageId: v.optional(v.id("_storage")),
     recordingUrl: v.optional(v.string()),
     recordingStorageId: v.optional(v.id("_storage")), // deleted by the 21-day expiry cron
     startedAt: v.optional(v.number()),
@@ -90,6 +98,33 @@ export default defineSchema({
     .index("by_stationId", ["stationId"])
     .index("by_stationId_status", ["stationId", "status"])
     .index("by_status_expiresAt", ["status", "expiresAt"]),
+
+  /** Uploaded sets of audio for server-clock-synced unattended playback. */
+  playlists: defineTable({
+    ownerId: v.id("users"),
+    stationId: v.optional(v.id("stations")),
+    name: v.string(),
+    loop: v.boolean(),
+    shuffle: v.boolean(),
+    startedAt: v.optional(v.number()),
+    scheduledFor: v.optional(v.number()),
+    totalDurationMs: v.number(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_ownerId", ["ownerId"])
+    .index("by_stationId", ["stationId"])
+    .index("by_scheduledFor", ["scheduledFor"]),
+
+  playlistTracks: defineTable({
+    playlistId: v.id("playlists"),
+    storageId: v.id("_storage"),
+    name: v.string(),
+    order: v.number(),
+    durationMs: v.number(),
+  })
+    .index("by_playlistId_order", ["playlistId", "order"])
+    .index("by_storageId", ["storageId"]),
 
   analytics: defineTable({
     broadcastId: v.id("broadcasts"),

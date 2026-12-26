@@ -173,6 +173,8 @@ type SettingsInput = {
   announcementScope?: "event" | "station";
   announcementDurationMode?: "permanent" | "temporary";
   announcementDurationMs?: number;
+  spotifyUrl?: string;
+  loop?: boolean;
 };
 
 function validateEq(value: number | undefined, label: string) {
@@ -228,6 +230,8 @@ async function applySettings(ctx: MutationCtx, args: SettingsInput) {
   if (args.announcement !== undefined) patch.announcementScope = args.announcement.trim() ? "event" : undefined;
   if (args.announcementDurationMode !== undefined) patch.announcementDurationMode = args.announcementDurationMode;
   if (args.announcementDurationMs !== undefined) patch.announcementDurationMs = args.announcementDurationMs;
+  if (args.spotifyUrl !== undefined) patch.spotifyUrl = args.spotifyUrl.trim() || undefined;
+  if (args.loop !== undefined) patch.loop = args.loop;
 
   await ctx.db.patch(broadcast._id, patch);
   return broadcast._id;
@@ -410,6 +414,8 @@ export const updateSettings = mutation({
     announcementScope: v.optional(v.union(v.literal("event"), v.literal("station"))),
     announcementDurationMode: v.optional(v.union(v.literal("permanent"), v.literal("temporary"))),
     announcementDurationMs: v.optional(v.number()),
+    spotifyUrl: v.optional(v.string()),
+    loop: v.optional(v.boolean()),
   },
   handler: (ctx, args) => applySettings(ctx, args),
 });

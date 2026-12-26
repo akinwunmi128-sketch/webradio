@@ -7,6 +7,7 @@ import { Radio, Sparkles } from "lucide-react";
 import ProductTour, { type TourStep } from "@/components/ProductTour";
 import ThemeToggle from "@/components/ThemeToggle";
 import AnnouncementBanner from "./AnnouncementBanner";
+import SpotifyEmbed from "./SpotifyEmbed";
 import { SiteTip, SiteTipsControl } from "@/components/SiteTips";
 import { api } from "@/convex/_generated/api";
 import type { Quality } from "@/lib/admin-constants";
@@ -28,6 +29,7 @@ const STATION_TOUR_STEPS: TourStep[] = [
   { target: "playback-speed", title: "Playback Speed", body: "Speed controls work for Premieres and Off-Air music, and stay unavailable during live broadcasts." },
   { target: "announcement-banner", title: "Broadcaster Announcements", body: "Station-wide or event-specific messages appear here and can be dismissed." },
   { target: "auto-roll-tip", title: "Automatic Event Changes", body: "Live events and premieres roll over automatically without refreshing the station page." },
+  { target: "spotify-embed", title: "Spotify Embed", body: "This collapsible Spotify player plays directly through Spotify, separate from the station's live audio stream." },
   {
     target: "live-chat",
     title: "Live Chat",
@@ -42,6 +44,7 @@ const STATION_TOUR_STEPS: TourStep[] = [
 
 export default function StationExperience({ slug }: { slug: string }) {
   const data = useQuery(api.stations.getStationPage, { slug });
+  const selectedFallback = useQuery(api.storage.getFallbackPlaylist, { slug });
   const broadcast = data?.broadcast ?? null;
 
   const analytics = useQuery(
@@ -103,7 +106,8 @@ export default function StationExperience({ slug }: { slug: string }) {
     );
   }
 
-  const { station, upcomingPremiere, playlist } = data;
+  const { station, upcomingPremiere, playlist: legacyPlaylist } = data;
+  const playlist = selectedFallback ?? legacyPlaylist;
   const offAirActive = playlist.enabled && playlist.tracks.length > 0;
   const mode = broadcast?.broadcastMode ?? "live";
 
@@ -179,6 +183,7 @@ export default function StationExperience({ slug }: { slug: string }) {
               analytics={analytics}
             />
             <AnnouncementBanner message={broadcast.announcement} durationMode={broadcast.announcementDurationMode} durationMs={broadcast.announcementDurationMs} scope={broadcast.announcementScope} />
+            <div data-tour="spotify-embed"><SpotifyEmbed url={broadcast.spotifyUrl || station.spotifyUrl} /></div>
             <SiteTip id="listener-player" tourTarget="auto-roll-tip">No refresh needed—live events and premieres start automatically here.</SiteTip>
             <div data-tour="audio-player" className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
               {mode === "premiere" && broadcast.premiereStreamUrl ? (
@@ -186,6 +191,7 @@ export default function StationExperience({ slug }: { slug: string }) {
                   streamUrl={broadcast.premiereStreamUrl}
                   title={broadcast.title}
                   startedAt={broadcast.startedAt}
+                  loop={broadcast.loop}
                   allowDownload={broadcast.allowDownload === true}
                   downloadUrl={broadcast.premiereDownloadUrl}
                 />
@@ -203,11 +209,15 @@ export default function StationExperience({ slug }: { slug: string }) {
         ) : (
           <div data-tour="audio-player">
             <AnnouncementBanner message={station.announcement} durationMode={station.announcementDurationMode} durationMs={station.announcementDurationMs} scope="station" />
+            <div data-tour="spotify-embed"><SpotifyEmbed url={station.spotifyUrl} /></div>
             <SiteTip id="listener-player" tourTarget="auto-roll-tip">No refresh needed—live events and premieres start automatically here.</SiteTip>
             {offAirActive ? (
               <OffAirRadioPlayer
                 tracks={playlist.tracks}
                 shuffle={playlist.shuffle}
+                loop={selectedFallback?.loop ?? true}
+                startedAt={selectedFallback?.startedAt}
+                totalDurationMs={selectedFallback?.totalDurationMs}
               />
             ) : (
               <FallbackAudioPlayer />

@@ -17,11 +17,15 @@ export type OffAirTrack = {
   id: string;
   name: string;
   streamUrl: string;
+  durationMs?: number;
 };
 
 type Props = {
   tracks: OffAirTrack[];
   shuffle: boolean;
+  loop?: boolean;
+  startedAt?: number | null;
+  totalDurationMs?: number;
 };
 
 function nextShuffleIndex(current: number, count: number): number {
@@ -30,7 +34,7 @@ function nextShuffleIndex(current: number, count: number): number {
   return next === current ? (next + 1) % count : next;
 }
 
-export default function OffAirRadioPlayer({ tracks, shuffle }: Props) {
+export default function OffAirRadioPlayer({ tracks, shuffle, loop = true, startedAt, totalDurationMs = 0 }: Props) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [index, setIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -38,10 +42,47 @@ export default function OffAirRadioPlayer({ tracks, shuffle }: Props) {
   const [speed, setSpeed] = useState<number>(1);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [error, setError] = useState("");
+  const [serverNow, setServerNow] = useState(() => Date.now());
+  const pendingSeekRef = useRef<number | null>(null);
+  const syncedTrackRef = useRef<string | null>(null);
 
   const safeIndex = tracks.length === 0 ? 0 : Math.min(index, tracks.length - 1);
   const currentTrack = tracks[safeIndex];
   const streamUrl = currentTrack?.streamUrl ?? "";
+  const synchronized = startedAt !== undefined && startedAt !== null && totalDurationMs > 0 && tracks.every(track => (track.durationMs ?? 0) > 0);
+
+  useEffect(() => {
+    if (startedAt == null) return;
+    const timer = window.setInterval(() => setServerNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [startedAt]);
+
+  useEffect(() => {
+    if (!synchronized || startedAt == null) return;
+    let elapsed = Math.max(0, serverNow - startedAt);
+    if (loop) elapsed %= totalDurationMs;
+    else if (elapsed >= totalDurationMs) elapsed = totalDurationMs;
+    let position = 0;
+    let targetIndex = Math.max(0, tracks.length - 1);
+    let targetOffset = 0;
+    for (let i = 0; i < tracks.length; i++) {
+      const duration = tracks[i].durationMs ?? 0;
+      if (elapsed < position + duration || i === tracks.length - 1) {
+        targetIndex = i;
+        targetOffset = Math.min(duration, Math.max(0, elapsed - position));
+        break;
+      }
+      position += duration;
+    }
+    const target = tracks[targetIndex];
+    if (syncedTrackRef.current !== target?.id) {
+      syncedTrackRef.current = target?.id ?? null;
+      pendingSeekRef.current = targetOffset / 1000;
+      if (targetIndex !== safeIndex) setIndex(targetIndex);
+      else if (audioRef.current?.readyState && audioRef.current.readyState >= 1) audioRef.current.currentTime = targetOffset / 1000;
+    }
+    if (!loop && elapsed >= totalDurationMs) audioRef.current?.pause();
+  }, [serverNow, startedAt, synchronized, totalDurationMs, tracks, safeIndex, loop]);
 
   // Guarantee the off-air stream stops immediately when switching to live or unmounting.
   useEffect(() => {
@@ -107,6 +148,14 @@ export default function OffAirRadioPlayer({ tracks, shuffle }: Props) {
       <audio
         ref={audioRef}
         preload="none"
+        loop={loop && tracks.length === 1}
+        onLoadedMetadata={event => {
+          const offset = pendingSeekRef.current;
+          if (offset !== null) {
+            event.currentTarget.currentTime = Math.min(offset, Math.max(0, event.currentTarget.duration - 0.1));
+            pendingSeekRef.current = null;
+          }
+        }}
         controlsList="nodownload noplaybackrate"
         onContextMenu={(e) => e.preventDefault()}
         onPlay={() => setPlaying(true)}
@@ -118,6 +167,13 @@ export default function OffAirRadioPlayer({ tracks, shuffle }: Props) {
           }
         }}
         onEnded={() => {
+          if (synchronized) return;
+          if (!loop && safeIndex >= tracks.length - 1) return;
+          if (loop && tracks.length === 1) {
+            const audio = audioRef.current;
+            if (audio) { audio.currentTime = 0; void audio.play().catch(() => setAutoplayBlocked(true)); }
+            return;
+          }
           setIndex((prev) =>
             shuffle ? nextShuffleIndex(prev, tracks.length) : (prev + 1) % tracks.length,
           );

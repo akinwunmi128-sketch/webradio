@@ -10,6 +10,9 @@ import {
   Shuffle,
   Trash2,
   Upload,
+  Clock3,
+  FolderPlus,
+  Radio,
 } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
@@ -22,7 +25,7 @@ type Props = {
   onNotice: (message: string, kind?: NoticeKind) => void;
 };
 
-const MAX_FILE_BYTES = 50 * 1024 * 1024;
+const MAX_FILE_BYTES = 512 * 1024 * 1024;
 
 function uploadWithProgress(
   uploadUrl: string,
@@ -57,6 +60,11 @@ function uploadWithProgress(
 }
 
 export default function OffAirPlaylist({ broadcast, onNotice }: Props) {
+  const uploadedPlaylists = useQuery(api.storage.listPlaylists, {});
+  const createPlaylist = useMutation(api.storage.createPlaylist);
+  const addPlaylistTrack = useMutation(api.storage.addPlaylistTrack);
+  const updatePlaylistPlayback = useMutation(api.storage.updatePlaylistPlayback);
+  const setOffAirFallback = useMutation(api.storage.setOffAirFallback);
   const playlist = useQuery(api.storage.getFallbackPlaylist, {
     code: broadcast.code,
   });
@@ -71,6 +79,61 @@ export default function OffAirPlaylist({ broadcast, onNotice }: Props) {
   const [progress, setProgress] = useState(0);
   const [uploadLabel, setUploadLabel] = useState("");
   const [reordering, setReordering] = useState(false);
+  const [playlistName, setPlaylistName] = useState("Overnight playlist");
+  const [playlistId, setPlaylistId] = useState<Id<"playlists"> | null>(null);
+  const [scheduledLocal, setScheduledLocal] = useState(() => new Date(Date.now() + 60 * 60_000).toISOString().slice(0, 16));
+  const selectedPlaylist = uploadedPlaylists?.find(item => item._id === playlistId);
+
+  const getDurationMs = (file: File) => new Promise<number>((resolve) => {
+    const url = URL.createObjectURL(file);
+    const audio = new Audio();
+    const finish = (duration: number) => {
+      URL.revokeObjectURL(url);
+      audio.removeAttribute("src");
+      resolve(Number.isFinite(duration) ? Math.max(1000, Math.round(duration * 1000)) : 1000);
+    };
+    audio.onloadedmetadata = () => finish(audio.duration);
+    audio.onerror = () => finish(1);
+    audio.src = url;
+  });
+
+  const uploadPlaylistFiles = async (event: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []).filter(file => file.type.startsWith("audio/") || /\.(mp3|wav|m4a|ogg|aac|flac)$/i.test(file.name));
+    event.target.value = "";
+    if (!files.length) return;
+    setUploading(true);
+    try {
+      const id = playlistId ?? await createPlaylist({ code: broadcast.code, name: playlistName });
+      setPlaylistId(id);
+      for (const file of files) {
+        if (file.size > MAX_FILE_BYTES) { onNotice(`${file.name} exceeds the 512 MB per-track limit`, "error"); continue; }
+        setUploadLabel(file.webkitRelativePath || file.name);
+        setProgress(0);
+        const uploadUrl = await generateUploadUrl();
+        const storageId = await uploadWithProgress(uploadUrl, file, setProgress);
+        await addPlaylistTrack({ playlistId: id, storageId: storageId as Id<"_storage">, name: file.webkitRelativePath || file.name.replace(/\.[^.]+$/, ""), durationMs: await getDurationMs(file) });
+      }
+      onNotice(`${files.length} audio file${files.length === 1 ? "" : "s"} added to ${playlistName}`, "success");
+    } catch (error) { onNotice(`Playlist upload failed: ${(error as Error).message}`, "error"); }
+    finally { setUploading(false); setUploadLabel(""); setProgress(0); }
+  };
+
+  const setFallbackPlaylist = async (storageId?: string) => {
+    if (!playlistId) return;
+    try {
+      await setOffAirFallback({ code: broadcast.code, playlistId: storageId ? undefined : playlistId, storageId: storageId as Id<"_storage"> | undefined });
+      onNotice(storageId ? "Single track selected as Off-Air Fallback" : "Playlist selected as Off-Air Fallback", "success");
+    } catch (error) { onNotice((error as Error).message, "error"); }
+  };
+
+  const startPlaylist = async (scheduled = false) => {
+    if (!playlistId) return;
+    try {
+      await updatePlaylistPlayback({ playlistId, loop: selectedPlaylist?.loop ?? true, shuffle: selectedPlaylist?.shuffle ?? false, ...(scheduled ? { scheduledFor: new Date(scheduledLocal).getTime() } : { start: true }) });
+      await setOffAirFallback({ code: broadcast.code, playlistId });
+      onNotice(scheduled ? "Playlist scheduled" : "Playlist started; listeners sync to the server clock", "success");
+    } catch (error) { onNotice((error as Error).message, "error"); }
+  };
 
   const tracks = playlist?.tracks ?? [];
   const enabled = playlist?.enabled ?? false;
@@ -257,6 +320,42 @@ export default function OffAirPlaylist({ broadcast, onNotice }: Props) {
           />
         </div>
       )}
+
+      <section data-tour="overnight-playlists" className="mt-5 space-y-3 rounded-xl border border-[#3B3BF5]/40 bg-[#0A08AB]/[0.06] p-4">
+        <div className="flex items-center gap-2 text-sm font-semibold text-white"><FolderPlus className="h-4 w-4 text-[#6E6EFF]" /> Named Playlists &amp; Overnight Playback</div>
+        <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+          <input value={playlistName} onChange={e => setPlaylistName(e.target.value)} maxLength={80} aria-label="Playlist name" placeholder="Playlist / folder name" className="rounded-lg border border-[#2A302D] bg-[#0D0F0E] px-3 py-2 text-sm text-white outline-none focus:border-[#3B3BF5]" />
+          <select aria-label="Select playlist" value={playlistId ?? ""} onChange={e => setPlaylistId((e.target.value || null) as Id<"playlists"> | null)} className="rounded-lg border border-[#2A302D] bg-[#0D0F0E] px-3 py-2 text-sm text-white">
+            <option value="">New playlist</option>
+            {uploadedPlaylists?.map(item => <option key={item._id} value={item._id}>{item.name} · {item.tracks.length} tracks</option>)}
+          </select>
+        </div>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-[#333B37] bg-[#0D0F0E] px-3 py-2.5 text-xs font-medium text-[#C2CBC7] hover:border-[#3B3BF5]"><Upload className="h-3.5 w-3.5" /> Add audio files
+            <input type="file" multiple accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac,.flac" disabled={uploading} className="hidden" onChange={e => void uploadPlaylistFiles(e)} />
+          </label>
+          <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-[#333B37] bg-[#0D0F0E] px-3 py-2.5 text-xs font-medium text-[#C2CBC7] hover:border-[#3B3BF5]"><FolderPlus className="h-3.5 w-3.5" /> Add an audio folder
+            <input type="file" multiple accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac,.flac" disabled={uploading} className="hidden" ref={el => el?.setAttribute("webkitdirectory", "")} onChange={e => void uploadPlaylistFiles(e)} />
+          </label>
+        </div>
+        {uploading && <p className="text-xs text-[#A6AFAB]">Uploading {uploadLabel} · {progress}%</p>}
+        {selectedPlaylist && <>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => void startPlaylist()} className={SECONDARY_BUTTON}><Radio className="h-3.5 w-3.5" /> Start now</button>
+            <button type="button" disabled={selectedPlaylist.tracks.length === 0} onClick={() => void setFallbackPlaylist()} className={SECONDARY_BUTTON + " disabled:opacity-40"}>Use whole folder as Off-Air Fallback</button>
+            <label className="inline-flex items-center gap-1.5 rounded-lg border border-[#2A302D] px-2.5 py-2 text-xs text-[#C2CBC7]"><input type="checkbox" checked={selectedPlaylist.loop} onChange={e => void updatePlaylistPlayback({ playlistId: selectedPlaylist._id, loop: e.target.checked })} className="accent-[#3B3BF5]" /> Loop</label>
+            <label className="inline-flex items-center gap-1.5 rounded-lg border border-[#2A302D] px-2.5 py-2 text-xs text-[#C2CBC7]"><input type="checkbox" checked={selectedPlaylist.shuffle} onChange={e => void updatePlaylistPlayback({ playlistId: selectedPlaylist._id, shuffle: e.target.checked })} className="accent-[#3B3BF5]" /> Shuffle</label>
+          </div>
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="text-xs text-[#9BA5A0]">Start overnight at
+              <input type="datetime-local" value={scheduledLocal} onChange={e => setScheduledLocal(e.target.value)} className="mt-1 block rounded-lg border border-[#2A302D] bg-[#0D0F0E] px-2 py-1.5 text-xs text-white" />
+            </label>
+            <button type="button" onClick={() => void startPlaylist(true)} className={SECONDARY_BUTTON}><Clock3 className="h-3.5 w-3.5" /> Schedule start</button>
+            <span className="text-[11px] text-[#7F8B86]">{Math.round(selectedPlaylist.totalDurationMs / 60000)} min · server-clock synced</span>
+          </div>
+          {selectedPlaylist.tracks.map(track => <div key={track.id} className="flex items-center gap-2 border-t border-[#242A27] pt-2 text-xs text-[#C2CBC7]"><span className="min-w-0 flex-1 truncate">{track.name}</span><span className="font-mono text-[#7F8B86]">{Math.round(track.durationMs / 1000)}s</span><button type="button" onClick={() => void setFallbackPlaylist(track.id)} className="rounded-md border border-[#2A302D] px-2 py-1 text-[10px] hover:border-[#3B3BF5]">Use track as fallback</button></div>)}
+        </>}
+      </section>
 
       {/* Playlist */}
       <div className="mt-5 space-y-2">

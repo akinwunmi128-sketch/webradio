@@ -106,6 +106,7 @@ export const claimStation = mutation({
     slug: v.string(),
     displayName: v.optional(v.string()),
     bio: v.optional(v.string()),
+    spotifyUrl: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -133,7 +134,7 @@ export const claimStation = mutation({
     const now = Date.now();
 
     if (mine) {
-      await ctx.db.patch(mine._id, { slug, displayName, bio, updatedAt: now });
+      await ctx.db.patch(mine._id, { slug, displayName, bio, ...(args.spotifyUrl !== undefined ? { spotifyUrl: args.spotifyUrl.trim() || undefined } : {}), updatedAt: now });
       // Keep all of this broadcaster's broadcasts linked to the station.
       const owned = await ctx.db
         .query("broadcasts")
@@ -152,6 +153,7 @@ export const claimStation = mutation({
       slug,
       displayName,
       bio,
+      ...(args.spotifyUrl !== undefined ? { spotifyUrl: args.spotifyUrl.trim() || undefined } : {}),
       createdAt: now,
       updatedAt: now,
     });
@@ -173,6 +175,7 @@ export const updateProfile = mutation({
   args: {
     displayName: v.optional(v.string()),
     bio: v.optional(v.string()),
+    spotifyUrl: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -186,6 +189,7 @@ export const updateProfile = mutation({
     await ctx.db.patch(station._id, {
       displayName: args.displayName?.trim() || station.displayName,
       bio: args.bio?.trim() || undefined,
+      spotifyUrl: args.spotifyUrl !== undefined ? args.spotifyUrl.trim() || undefined : station.spotifyUrl,
       updatedAt: Date.now(),
     });
     return station._id;
@@ -273,6 +277,7 @@ export const getStationPage = query({
         slug: station.slug,
         displayName: station.displayName,
         bio: station.bio ?? null,
+        spotifyUrl: station.spotifyUrl ?? null,
         announcement: station.announcement ?? null,
         announcementDurationMode: station.announcementDurationMode ?? "permanent",
         announcementDurationMs: station.announcementDurationMs ?? 30_000,
