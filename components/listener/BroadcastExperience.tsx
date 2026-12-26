@@ -16,6 +16,8 @@ import {
   Lock,
   Radio,
 } from "lucide-react";
+import ProductTour, { type TourStep } from "@/components/ProductTour";
+import ThemeToggle from "@/components/ThemeToggle";
 import { api } from "@/convex/_generated/api";
 import { formatDateTime } from "@/lib/admin-constants";
 import { formatCountdown, getListenerId } from "@/lib/listener-utils";
@@ -30,6 +32,29 @@ import type { Quality } from "@/lib/admin-constants";
 type Props = {
   code: string;
 };
+
+const LISTENER_TOUR_STEPS: TourStep[] = [
+  {
+    target: "audio-player",
+    title: "Audio Player & Live / Off-Air badge",
+    body: "Tune in instantly with no account needed. The badge shows whether the station is live, scheduled with off-air radio, or playing a 21-day replay.",
+  },
+  {
+    target: "live-chat",
+    title: "Live Chat",
+    body: "Chat with other listeners in real time during a live broadcast, and replay the archived chat synced to the recording.",
+  },
+  {
+    target: "comments",
+    title: "Public Comments",
+    body: "Leave a comment any time — before, during, or after the show. Optionally set a display name that is remembered on this device.",
+  },
+  {
+    target: "share-link",
+    title: "Share this station",
+    body: "Copy or share your unique /[code] link to invite friends. Zero login required to listen.",
+  },
+];
 
 export default function BroadcastExperience({ code }: Props) {
   const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
@@ -155,9 +180,18 @@ function BroadcastContent({ code }: Props) {
             </span>
             <span className="text-sm font-semibold tracking-tight">WebRadio</span>
           </Link>
-          <span className="rounded-full border border-[#2A302D] bg-[#151918] px-3 py-1 font-mono text-xs text-[#9BA5A0]">
-            /{broadcast.code}
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="rounded-full border border-[#2A302D] bg-[#151918] px-3 py-1 font-mono text-xs text-[#9BA5A0]">
+              /{broadcast.code}
+            </span>
+            <ProductTour
+              steps={LISTENER_TOUR_STEPS}
+              storageKey="webradio-listener-tour"
+              buttonLabel="Guide me"
+              buttonClassName="inline-flex h-9 items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-2)] px-2.5 text-xs font-semibold text-[var(--text)] transition hover:border-[#3B3BF5]"
+            />
+            <ThemeToggle />
+          </div>
         </div>
       </header>
 
@@ -214,6 +248,7 @@ function BroadcastContent({ code }: Props) {
         />
 
         {/* Lifecycle state */}
+        <div data-tour="audio-player" className="space-y-5">
         {broadcast.status === "scheduled" && (
           <div className="space-y-5">
             <section className="rounded-2xl border border-[#2A302D] bg-gradient-to-b from-[#141722] to-[#0E1014] p-6 text-center">
@@ -270,6 +305,7 @@ function BroadcastContent({ code }: Props) {
             action={{ href: "/", label: "Back to WebRadio" }}
           />
         )}
+        </div>
 
         {broadcast.status !== "live" && (
           <CommunityPanel

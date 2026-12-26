@@ -130,6 +130,7 @@ export default function EngagementBar({
         </button>
         <button
           type="button"
+          data-tour="share-link"
           onClick={() => void handleShare()}
           className={SECONDARY_BUTTON}
         >

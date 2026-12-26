@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
 import { useAuthToken } from "@convex-dev/auth/react";
 import { useMutation } from "convex/react";
 import { Room, Track } from "livekit-client";
@@ -74,6 +81,11 @@ type Props = {
   onLiveChanged: (liveCode: string | null) => void;
 };
 
+export type AudioStudioHandle = {
+  startLive: () => Promise<void>;
+  stopLive: () => Promise<void>;
+};
+
 type Params = {
   micMuted: boolean;
   micGain: number;
@@ -86,11 +98,10 @@ type Params = {
   monitor: boolean;
 };
 
-export default function AudioStudio({
-  broadcast,
-  onNotice,
-  onLiveChanged,
-}: Props) {
+const AudioStudio = forwardRef<AudioStudioHandle, Props>(function AudioStudio(
+  { broadcast, onNotice, onLiveChanged },
+  ref,
+) {
   const authToken = useAuthToken();
   const updateSettings = useMutation(api.broadcasts.updateSettings);
   const updateStatus = useMutation(api.broadcasts.updateStatus);
@@ -199,7 +210,7 @@ export default function AudioStudio({
     // 3-band EQ in series on the mixed bus
     const low = ctx.createBiquadFilter();
     low.type = "lowshelf";
-    low.frequency.value = 200;
+    low.frequency.value = 250;
     low.gain.value = p.eqLow;
 
     const mid = ctx.createBiquadFilter();
@@ -231,6 +242,7 @@ export default function AudioStudio({
     monitorGain.connect(ctx.destination);
 
     const audio = new Audio();
+    audio.crossOrigin = "anonymous";
     audio.loop = p.loop;
     audio.playbackRate = p.speed;
     audio.addEventListener("play", () => {
@@ -628,8 +640,8 @@ export default function AudioStudio({
 
   const goLive = async () => {
     if (starting || isLive) return;
-    if (broadcast.status !== "scheduled") {
-      onNotice("Only scheduled broadcasts can go live", "error");
+    if (broadcastRef.current.status !== "scheduled" && broadcastRef.current.status !== "live") {
+      onNotice("Only scheduled or newly live broadcasts can start streaming", "error");
       return;
     }
     setStarting(true);
@@ -748,7 +760,22 @@ export default function AudioStudio({
     };
   }, []);
 
-  const canGoLive = broadcast.status === "scheduled" && !starting;
+  const canGoLive =
+    (broadcast.status === "scheduled" || broadcast.status === "live") && !starting;
+
+  const goLiveRef = useRef(goLive);
+  const stopBroadcastRef = useRef(stopBroadcast);
+  goLiveRef.current = goLive;
+  stopBroadcastRef.current = stopBroadcast;
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      startLive: () => goLiveRef.current(),
+      stopLive: () => stopBroadcastRef.current(),
+    }),
+    [],
+  );
   const uploadState =
     replayUpload.status === "uploading" || replayUpload.status === "error"
       ? replayUpload.status
@@ -1053,7 +1080,10 @@ export default function AudioStudio({
       </div>
 
       {/* 3-Band EQ */}
-      <div className="rounded-xl border border-[#242A27] bg-[#161A18] p-4">
+      <div
+        data-tour="eq-controls"
+        className="rounded-xl border border-[#242A27] bg-[#161A18] p-4"
+      >
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm font-semibold text-white">
             <Sliders className="h-4 w-4 text-[#5B5BFF]" /> 3-Band Equalizer
@@ -1200,11 +1230,13 @@ export default function AudioStudio({
           </button>
         )}
         <p className="text-xs text-[#7F8B86]">
-          {broadcast.status === "scheduled"
+          {broadcast.status === "scheduled" || broadcast.status === "live"
             ? "Recording starts automatically in 60-second chunks. On stop, a local .webm backup downloads and the replay uploads to Convex storage — keep this tab open until “Replay ready for 21 days” appears."
-            : "Select a scheduled broadcast to start streaming."}
+            : "Use Go Live Now above, or select a scheduled broadcast to start streaming."}
         </p>
       </div>
     </div>
   );
-}
+});
+
+export default AudioStudio;

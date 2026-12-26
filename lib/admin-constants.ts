@@ -28,7 +28,7 @@ export const QUALITY_PRESETS: Record<
 export const PLAYBACK_SPEEDS = [0.75, 1, 1.25, 1.5, 2] as const;
 
 export const EQ_BANDS = [
-  { key: "eqLow", label: "Low", frequency: "200 Hz", type: "lowshelf" },
+  { key: "eqLow", label: "Low", frequency: "250 Hz", type: "lowshelf" },
   { key: "eqMid", label: "Mid", frequency: "1 kHz · Q 1.0", type: "peaking" },
   { key: "eqHigh", label: "High", frequency: "4 kHz", type: "highshelf" },
 ] as const;

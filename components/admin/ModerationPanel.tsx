@@ -54,7 +54,10 @@ export default function ModerationPanel({ broadcast, onNotice }: Props) {
   };
 
   return (
-    <section className="rounded-2xl border border-[#242A27] bg-[#121514] p-5 sm:p-6">
+    <section
+      data-tour="moderation"
+      className="rounded-2xl border border-[#242A27] bg-[#121514] p-5 sm:p-6"
+    >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#7F8B86]">

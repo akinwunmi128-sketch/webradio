@@ -1,19 +1,142 @@
 @import "tailwindcss";
 
-:root {
-  --background: #0d0f0e;
-  --foreground: #ffffff;
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root,
+.dark {
+  --bg: #0d0f0e;
+  --surface: #121514;
+  --surface-2: #161a18;
+  --surface-3: #1b201e;
+  --border: #242a27;
+  --border-strong: #2a302d;
+  --text: #ffffff;
+  --text-muted: #a6afab;
+  --text-subtle: #8d9893;
+  --royal: #0a08ab;
+  --royal-bright: #3b3bf5;
+}
+
+.light {
+  --bg: #f4f6fb;
+  --surface: #ffffff;
+  --surface-2: #f6f8fc;
+  --surface-3: #eceff6;
+  --border: #d6dce7;
+  --border-strong: #c1c9d8;
+  --text: #141924;
+  --text-muted: #4a5568;
+  --text-subtle: #5c6679;
+  --royal: #0a08ab;
+  --royal-bright: #0a08ab;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-background: var(--bg);
+  --color-foreground: var(--text);
+  --font-sans: var(--font-poppins), Arial, Helvetica, sans-serif;
+  --font-display: var(--font-montserrat), var(--font-poppins), Arial, Helvetica, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+html {
+  color-scheme: dark;
+}
+
+html.light {
+  color-scheme: light;
+}
+
+.app-body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-poppins), Arial, Helvetica, sans-serif;
+}
+
+h1,
+h2,
+h3,
+.font-display {
+  font-family: var(--font-montserrat), var(--font-poppins), Arial, Helvetica, sans-serif;
+}
+
+button,
+a,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+::selection {
+  background: #0a08ab;
+  color: #ffffff;
+}
+
+/* ---------- Light theme: high-contrast remapping of existing dark utilities ---------- */
+.light .bg-\[\#0D0F0E\] { background-color: var(--bg); }
+.light .bg-\[\#0D0F0E\]\/95 { background-color: color-mix(in srgb, var(--bg) 95%, transparent); }
+.light .bg-\[\#0D0F0E\]\/70 { background-color: color-mix(in srgb, var(--bg) 70%, transparent); }
+.light .bg-\[\#0D0F0E\]\/60 { background-color: color-mix(in srgb, var(--bg) 60%, transparent); }
+.light .bg-\[\#121514\] { background-color: var(--surface); }
+.light .bg-\[\#141816\] { background-color: var(--surface); }
+.light .bg-\[\#141722\] { background-color: var(--surface); }
+.light .bg-\[\#0E1014\] { background-color: var(--surface); }
+.light .bg-\[\#11141A\] { background-color: var(--surface); }
+.light .bg-\[\#161A18\] { background-color: var(--surface-2); }
+.light .bg-\[\#161A18\]\/70 { background-color: color-mix(in srgb, var(--surface-2) 70%, transparent); }
+.light .bg-\[\#151918\] { background-color: var(--surface-2); }
+.light .bg-\[\#1B201E\] { background-color: var(--surface-3); }
+.light .bg-\[\#1B2020\] { background-color: var(--surface-3); }
+.light .bg-\[\#191D1B\] { background-color: var(--surface-3); }
+.light .bg-\[\#242A44\] { background-color: var(--surface-3); }
+.light .bg-\[\#2C3252\] { background-color: var(--surface-3); }
+
+.light .border-\[\#242A27\] { border-color: var(--border); }
+.light .border-\[\#2A302D\] { border-color: var(--border-strong); }
+.light .border-\[\#222825\] { border-color: var(--border); }
+.light .border-\[\#333B37\] { border-color: var(--border-strong); }
+
+.light .text-white { color: var(--text); }
+/* Keep white text on saturated royal-blue / status buttons */
+.light .bg-\[\#0A08AB\].text-white,
+.light .bg-\[\#0A08AB\] .text-white,
+.light .bg-red-600 .text-white,
+.light .bg-red-500 .text-white { color: #ffffff; }
+.light .text-red-300 { color: #b91c1c; }
+.light .text-red-400 { color: #b91c1c; }
+.light .text-emerald-300 { color: #047857; }
+.light .text-emerald-400 { color: #047857; }
+.light .text-\[\#E4EAE7\],
+.light .text-\[\#D6DEDA\],
+.light .text-\[\#D1D7D4\] { color: #283244; }
+.light .text-\[\#C2CBC7\],
+.light .text-\[\#B6C0BC\] { color: #354054; }
+.light .text-\[\#A6AFAB\] { color: #4a5568; }
+.light .text-\[\#9BA5A0\] { color: #4a5568; }
+.light .text-\[\#8D9893\] { color: #556073; }
+.light .text-\[\#7F8B86\],
+.light .text-\[\#69726E\],
+.light .text-\[\#6B7570\] { color: #5c6679; }
+.light .text-\[\#B8B8FF\],
+.light .text-\[\#C6C6FF\],
+.light .text-\[\#D6D6FF\],
+.light .text-\[\#5B5BFF\],
+.light .text-\[\#6E6EFF\],
+.light .text-\[\#7A7AFF\] { color: #0a08ab; }
+.light .text-\[\#4C5551\] { color: #8d98ad; }
+.light .placeholder-\[\#69726E\]::placeholder { color: #5c6679; }
+
+.light .bg-\[\#0A08AB\]\/25,
+.light .bg-\[\#0A08AB\]\/30,
+.light .bg-\[\#0A08AB\]\/15,
+.light .bg-\[\#0A08AB\]\/10 { background-color: color-mix(in srgb, #0a08ab 10%, #ffffff); }
+
+.light .from-\[\#141722\] { --tw-gradient-from: #ffffff; --tw-gradient-from-position: 0%; }
+.light .to-\[\#0E1014\] { --tw-gradient-to: #f6f8fc; --tw-gradient-to-position: 100%; }
+
+/* Focus visibility across themes */
+:focus-visible {
+  outline: 2px solid #3b3bf5;
+  outline-offset: 2px;
 }

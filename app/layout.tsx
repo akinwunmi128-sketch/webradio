@@ -1,18 +1,23 @@
 import { Suspense } from "react";
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Montserrat, Poppins } from "next/font/google";
 import Link from "next/link";
 import ConvexClientProvider from "@/components/ConvexClientProvider";
+import ThemeProvider from "@/components/ThemeProvider";
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+const poppins = Poppins({
+  variable: "--font-poppins",
   subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  display: "swap",
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const montserrat = Montserrat({
+  variable: "--font-montserrat",
   subsets: ["latin"],
+  weight: ["600", "700", "800"],
+  display: "swap",
 });
 
 const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000").replace(/\/$/, "");
@@ -55,58 +60,70 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#0D0F0E",
+  themeColor: [
+    { media: "(prefers-color-scheme: dark)", color: "#0D0F0E" },
+    { media: "(prefers-color-scheme: light)", color: "#FFFFFF" },
+  ],
 };
+
+// Runs before paint so the saved theme never flashes the wrong palette.
+const themeInitScript = `(function(){try{var t=localStorage.getItem("webradio-theme");var r=document.documentElement;if(t==="light"){r.classList.add("light");r.classList.remove("dark");}else{r.classList.add("dark");r.classList.remove("light");}}catch(e){document.documentElement.classList.add("dark");}})();`;
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      suppressHydrationWarning
+      className={`${poppins.variable} ${montserrat.variable} dark h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col bg-[#0D0F0E] text-white">
-        <div className="flex-1">
-          <Suspense fallback={<div className="min-h-screen bg-[#0D0F0E]" />}>
-            <ConvexClientProvider>{children}</ConvexClientProvider>
-          </Suspense>
-        </div>
-        <footer className="border-t border-[#242A27] bg-[#0D0F0E] px-4 py-6 sm:px-6">
-          <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 text-center sm:flex-row sm:text-left">
-            <div className="space-y-1">
-              <p className="text-xs font-medium text-[#D1D7D4]">
-                <span className="font-semibold text-white">WebRadio</span>
-                <span className="text-[#7F8B86]">
-                  {" "}
-                  — Ad-free live audio radio &amp; 21-day replays.
-                </span>
-              </p>
-              <p className="inline-flex items-center justify-center gap-2 text-[11px] text-[#7F8B86] sm:justify-start">
-                <span
-                  className="h-1.5 w-1.5 rounded-full bg-emerald-400/80"
-                  aria-hidden="true"
-                />
-                Zero-login, ad-free listening
-              </p>
-            </div>
-
-            <div className="flex flex-col items-center gap-2 sm:items-end">
-              <nav
-                aria-label="Footer navigation"
-                className="flex items-center gap-5 text-xs font-medium text-[#9BA5A0]"
-              >
-                <Link href="/" className="transition hover:text-white">
-                  Home
-                </Link>
-                <Link href="/admin" className="transition hover:text-white">
-                  Studio
-                </Link>
-              </nav>
-              <p className="text-[11px] text-[#6B7570]">
-                Webradio by Daniel Akinwunmi &copy; 2026
-              </p>
-            </div>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+      </head>
+      <body className="app-body min-h-full flex flex-col">
+        <ThemeProvider>
+          <div className="flex-1">
+            <Suspense fallback={<div className="min-h-screen bg-[var(--bg)]" />}>
+              <ConvexClientProvider>{children}</ConvexClientProvider>
+            </Suspense>
           </div>
-        </footer>
+          <footer className="border-t border-[#242A27] bg-[#0D0F0E] px-4 py-6 sm:px-6">
+            <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 text-center sm:flex-row sm:text-left">
+              <div className="space-y-1">
+                <p className="text-xs font-medium text-[#D1D7D4]">
+                  <span className="font-semibold text-white">WebRadio</span>
+                  <span className="text-[#7F8B86]">
+                    {" "}
+                    — Ad-free live audio radio &amp; 21-day replays.
+                  </span>
+                </p>
+                <p className="inline-flex items-center justify-center gap-2 text-[11px] text-[#7F8B86] sm:justify-start">
+                  <span
+                    className="h-1.5 w-1.5 rounded-full bg-emerald-400/80"
+                    aria-hidden="true"
+                  />
+                  Zero-login, ad-free listening
+                </p>
+              </div>
+
+              <div className="flex flex-col items-center gap-2 sm:items-end">
+                <nav
+                  aria-label="Footer navigation"
+                  className="flex items-center gap-5 text-xs font-medium text-[#9BA5A0]"
+                >
+                  <Link href="/" className="transition hover:text-white">
+                    Home
+                  </Link>
+                  <Link href="/admin" className="transition hover:text-white">
+                    Studio
+                  </Link>
+                </nav>
+                <p className="text-[11px] text-[#6B7570]">
+                  Webradio by Daniel Akinwunmi &copy; 2026
+                </p>
+              </div>
+            </div>
+          </footer>
+        </ThemeProvider>
       </body>
     </html>
   );

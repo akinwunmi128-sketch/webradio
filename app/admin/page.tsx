@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useAuthActions } from "@convex-dev/auth/react";
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import {
@@ -11,18 +11,22 @@ import {
   EyeOff,
   Heart,
   Image as ImageIcon,
+  Loader2,
   LogOut,
   MessageSquare,
   Plus,
+  Power,
   Radio,
   Settings2,
   Share2,
   Upload,
   Users,
 } from "lucide-react";
-import AudioStudio from "@/components/admin/AudioStudio";
+import AudioStudio, { type AudioStudioHandle } from "@/components/admin/AudioStudio";
 import ModerationPanel from "@/components/admin/ModerationPanel";
 import OffAirPlaylist from "@/components/admin/OffAirPlaylist";
+import ProductTour, { type TourStep } from "@/components/ProductTour";
+import ThemeToggle from "@/components/ThemeToggle";
 import { api } from "@/convex/_generated/api";
 import type { Doc } from "@/convex/_generated/dataModel";
 import {
@@ -49,6 +53,39 @@ type AnalyticsData = {
   replayCount: number;
   downloadCount: number;
 };
+
+const STUDIO_TOUR_STEPS: TourStep[] = [
+  {
+    target: "go-live-now",
+    title: "Go Live Now — instant broadcast",
+    body: "Skip scheduling entirely. Enter an optional title and tap Go Live Now to start streaming immediately with your 7-digit listener code.",
+  },
+  {
+    target: "schedule-broadcast",
+    title: "Schedule a broadcast",
+    body: "Plan ahead: set a title, date, thumbnail, privacy, and quality to generate a permanent shareable 7-digit code.",
+  },
+  {
+    target: "off-air-playlist",
+    title: "Off-Air Radio Playlist",
+    body: "Upload and order tracks that loop automatically for listeners whenever you are off-air, keeping your station alive 24/7.",
+  },
+  {
+    target: "eq-controls",
+    title: "3-Band Equalizer",
+    body: "Shape Low (250 Hz), Mid (1 kHz), and High (4 kHz) from -12 to +12 dB in real time on both the live stream and replay.",
+  },
+  {
+    target: "share-link",
+    title: "Listener Share Link",
+    body: "Copy your /[code] link and share it — listeners tune in with zero login required.",
+  },
+  {
+    target: "moderation",
+    title: "Live Chat & Moderation",
+    body: "Review live chat and public comments, and remove anything inappropriate while protecting your community.",
+  },
+];
 
 type SaveSettingsArgs = {
   code: string;
@@ -156,12 +193,19 @@ function AdminStudio() {
   const broadcasts = useQuery(api.broadcasts.list);
   const updateSettings = useMutation(api.broadcasts.updateSettings);
   const updateVisibility = useMutation(api.broadcasts.updateVisibility);
+  const updateStatus = useMutation(api.broadcasts.updateStatus);
+  const goLiveNow = useMutation(api.broadcasts.goLiveNow);
   const generateUploadUrl = useMutation(api.storage.generateUploadUrl);
 
   const [selectedCode, setSelectedCode] = useState<string | null>(null);
   const [liveCode, setLiveCode] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ text: string; kind: NoticeKind } | null>(null);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [instantTitle, setInstantTitle] = useState("");
+  const [goingLive, setGoingLive] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  const studioRef = useRef<AudioStudioHandle | null>(null);
+  const pendingLiveCodeRef = useRef<string | null>(null);
 
   const showNotice = useCallback((text: string, kind: NoticeKind = "info") => {
     setNotice({ text, kind });
@@ -177,6 +221,61 @@ function AdminStudio() {
     () => broadcasts?.find((b) => b.code === selectedCode) ?? broadcasts?.[0] ?? null,
     [broadcasts, selectedCode],
   );
+
+  const selectedStatus = selected?.status;
+  useEffect(() => {
+    if (selectedStatus !== "live") return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [selectedStatus]);
+
+  // Start the audio pipeline once the studio mounts/re-renders for the chosen code.
+  useEffect(() => {
+    const pending = pendingLiveCodeRef.current;
+    if (!pending || selected?.code !== pending || !studioRef.current) return;
+    pendingLiveCodeRef.current = null;
+    void studioRef.current.startLive();
+  }, [selected?.code, selected?.status, selected?._id]);
+
+  const handleGoLiveNow = async () => {
+    if (goingLive) return;
+    setGoingLive(true);
+    try {
+      const result = await goLiveNow({
+        title: instantTitle.trim() || undefined,
+      });
+      setSelectedCode(result.code);
+      pendingLiveCodeRef.current = result.code;
+      setInstantTitle("");
+      showNotice(
+        result.created
+          ? `Live now — your station code is /${result.code}`
+          : `Live now on /${result.code}`,
+        "success",
+      );
+    } catch (error) {
+      showNotice((error as Error).message, "error");
+    } finally {
+      setGoingLive(false);
+    }
+  };
+
+  const handleEndLive = async () => {
+    if (studioRef.current) {
+      await studioRef.current.stopLive();
+      return;
+    }
+    if (selected?.status === "live") {
+      await updateStatus({ code: selected.code, status: "ended" });
+      setLiveCode(null);
+      showNotice("Live broadcast ended", "success");
+    }
+  };
+
+  const liveElapsed =
+    selected?.status === "live" && selected.startedAt
+      ? Math.max(0, now - selected.startedAt)
+      : 0;
 
   const analytics = useQuery(
     api.analytics.getByBroadcast,
@@ -225,7 +324,15 @@ function AdminStudio() {
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-3">
+            <ProductTour
+              steps={STUDIO_TOUR_STEPS}
+              storageKey="webradio-studio-tour"
+              autoOffer
+              buttonLabel="Guide me"
+              buttonClassName="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 py-2 text-xs font-semibold text-[var(--text)] transition hover:border-[#3B3BF5]"
+            />
+            <ThemeToggle />
             {viewer && (
               <div className="flex items-center gap-2.5 rounded-lg border border-[#242A27] bg-[#141816] px-2.5 py-1.5">
                 {viewer.image ? (
@@ -277,6 +384,87 @@ function AdminStudio() {
             </button>
           </div>
         )}
+
+        <section
+          data-tour="go-live-now"
+          className="overflow-hidden rounded-2xl border border-[#242A27] bg-[#121514]"
+        >
+          <div className="h-1 w-full bg-gradient-to-r from-[#0A08AB] via-[#0000C4] to-[#5B5BFF]" />
+          <div className="flex flex-col gap-4 p-5 sm:p-6 lg:flex-row lg:items-center lg:justify-between">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                {selected?.status === "live" ? (
+                  <span className="inline-flex items-center gap-2 rounded-full border border-red-500/40 bg-red-500/15 px-3 py-1 text-xs font-bold uppercase tracking-wider text-red-300">
+                    <span className="h-2 w-2 animate-pulse rounded-full bg-red-400" />
+                    Live Now
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-2 rounded-full border border-[#0A08AB] bg-[#0A08AB]/25 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-[#B8B8FF]">
+                    <Radio className="h-3.5 w-3.5" /> Instant Broadcast
+                  </span>
+                )}
+                {selected?.status === "live" && (
+                  <span className="rounded-full border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 py-1 font-mono text-xs font-semibold text-[var(--text)]">
+                    {formatElapsed(liveElapsed)}
+                  </span>
+                )}
+              </div>
+              <h2 className="text-xl font-semibold tracking-tight sm:text-2xl">
+                {selected?.status === "live"
+                  ? selected.title
+                  : "Go Live Now — no scheduling required"}
+              </h2>
+              <p className="text-sm text-[var(--text-muted)]">
+                {selected?.status === "live"
+                  ? `Listeners on /${selected.code} are tuned into your live stream right now.`
+                  : "Start streaming immediately with a 7-digit listener code. Listeners switch to your live audio automatically."}
+              </p>
+            </div>
+
+            <div className="flex w-full flex-col gap-3 sm:flex-row sm:items-end lg:w-auto">
+              {selected?.status === "live" ? (
+                <button
+                  type="button"
+                  onClick={() => void handleEndLive()}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-red-600 px-5 py-3 text-sm font-bold text-white transition hover:bg-red-500 sm:w-auto"
+                >
+                  <Power className="h-4 w-4" /> End Live Broadcast
+                </button>
+              ) : (
+                <>
+                  <div className="min-w-0 flex-1 sm:w-56 sm:flex-none">
+                    <label className={LABEL_CLASS} htmlFor="instant-title">
+                      Title (optional)
+                    </label>
+                    <input
+                      id="instant-title"
+                      className={INPUT_CLASS}
+                      value={instantTitle}
+                      onChange={(e) => setInstantTitle(e.target.value)}
+                      placeholder="Live Broadcast"
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") void handleGoLiveNow();
+                      }}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleGoLiveNow()}
+                    disabled={goingLive}
+                    className={PRIMARY_BUTTON + " shrink-0 px-5 py-3 text-base"}
+                  >
+                    {goingLive ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Radio className="h-4 w-4" />
+                    )}
+                    {goingLive ? "Starting…" : "Go Live Now"}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </section>
 
         <div className="grid gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
           {/* Left column: create form + broadcasts list */}
@@ -428,21 +616,26 @@ function AdminStudio() {
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
-                        <div className="rounded-lg border border-[#2A302D] bg-[#0D0F0E] px-3 py-2 font-mono text-sm text-white">
-                          /{selected.code}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => void copyLink(selected.code)}
-                          className={PRIMARY_BUTTON}
+                        <div
+                          data-tour="share-link"
+                          className="flex flex-wrap items-center gap-2"
                         >
-                          {copiedCode === selected.code ? (
-                            <Check className="h-4 w-4" />
-                          ) : (
-                            <Copy className="h-4 w-4" />
-                          )}
-                          {copiedCode === selected.code ? "Copied" : "Copy Link"}
-                        </button>
+                          <div className="rounded-lg border border-[#2A302D] bg-[#0D0F0E] px-3 py-2 font-mono text-sm text-white">
+                            /{selected.code}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void copyLink(selected.code)}
+                            className={PRIMARY_BUTTON}
+                          >
+                            {copiedCode === selected.code ? (
+                              <Check className="h-4 w-4" />
+                            ) : (
+                              <Copy className="h-4 w-4" />
+                            )}
+                            {copiedCode === selected.code ? "Copied" : "Copy Link"}
+                          </button>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -451,6 +644,7 @@ function AdminStudio() {
                 <AnalyticsStrip analytics={analytics} />
 
                 <AudioStudio
+                  ref={studioRef}
                   key={selected.code}
                   broadcast={selected}
                   onNotice={showNotice}
@@ -484,6 +678,17 @@ function AdminStudio() {
       </div>
     </main>
   );
+}
+
+function formatElapsed(ms: number): string {
+  const total = Math.floor(Math.max(0, ms) / 1000);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return hours > 0
+    ? `${hours}:${pad(minutes)}:${pad(seconds)}`
+    : `${pad(minutes)}:${pad(seconds)}`;
 }
 
 function StatusBadge({ status }: { status: Doc<"broadcasts">["status"] }) {
@@ -613,7 +818,10 @@ function CreateBroadcastForm({
   };
 
   return (
-    <section className="rounded-2xl border border-[#242A27] bg-[#121514] p-5">
+    <section
+      data-tour="schedule-broadcast"
+      className="rounded-2xl border border-[#242A27] bg-[#121514] p-5"
+    >
       <div className="mb-4 flex items-center gap-2">
         <Plus className="h-4 w-4 text-[#5B5BFF]" />
         <h2 className="text-lg font-semibold">Create / Schedule</h2>

@@ -168,6 +168,106 @@ async function applySettings(ctx: MutationCtx, args: SettingsInput) {
   return broadcast._id;
 }
 
+/**
+ * Instant "Go Live Now": create an active broadcast immediately with optional
+ * title/description, or switch an existing scheduled/off-air broadcast straight
+ * to live while preserving its 7-digit listener code.
+ */
+export const goLiveNow = mutation({
+  args: {
+    title: v.optional(v.string()),
+    description: v.optional(v.string()),
+    code: v.optional(v.string()),
+    quality: v.optional(qualityValidator),
+  },
+  handler: async (ctx, args) => {
+    const ownerId = await requireAuthUser(ctx);
+    const now = Date.now();
+    const title = args.title?.trim() || "Live Broadcast";
+    const description = args.description?.trim() || "";
+
+    if (args.code) {
+      const { broadcast } = await requireBroadcastOwner(ctx, args.code);
+      if (broadcast.status === "live") {
+        return { broadcastId: broadcast._id, code: broadcast.code, created: false };
+      }
+      if (broadcast.status === "expired") {
+        throw new ConvexError("Cannot go live on an expired broadcast. Create a new one.");
+      }
+      await ctx.db.patch(broadcast._id, {
+        status: "live",
+        startedAt: broadcast.startedAt ?? now,
+        scheduledFor: Math.min(broadcast.scheduledFor, now),
+        endedAt: undefined,
+        expiresAt: undefined,
+        ...(args.title?.trim() ? { title } : {}),
+        ...(args.description?.trim() ? { description } : {}),
+      });
+      return { broadcastId: broadcast._id, code: broadcast.code, created: false };
+    }
+
+    // Reuse the most recent non-expired off-air broadcast so its 7-digit code stays stable.
+    const existing = await ctx.db
+      .query("broadcasts")
+      .withIndex("by_ownerId", (q) => q.eq("ownerId", ownerId))
+      .order("desc")
+      .collect();
+    const reusable = existing.find(
+      (b) => b.status === "scheduled" || b.status === "ended",
+    );
+
+    if (reusable) {
+      await ctx.db.patch(reusable._id, {
+        status: "live",
+        startedAt: now,
+        scheduledFor: Math.min(reusable.scheduledFor, now),
+        endedAt: undefined,
+        expiresAt: undefined,
+        ...(args.title?.trim() || reusable.title === "Live Broadcast"
+          ? { title }
+          : {}),
+        ...(args.description?.trim() ? { description } : {}),
+        ...(args.quality ? { quality: args.quality } : {}),
+      });
+      return { broadcastId: reusable._id, code: reusable.code, created: false };
+    }
+
+    const code = await generateUniqueCode(ctx);
+    const quality = args.quality ?? "standard";
+    const broadcastId = await ctx.db.insert("broadcasts", {
+      ownerId,
+      code,
+      title,
+      description,
+      scheduledFor: now,
+      status: "live",
+      startedAt: now,
+      quality,
+      fallbackUrl: "/fallback.mp3",
+      liveVisibility: "public",
+      postStreamVisibility: "public",
+      eqLow: 0,
+      eqMid: 0,
+      eqHigh: 0,
+      playbackSpeed: 1,
+      createdAt: now,
+    });
+
+    await ctx.db.insert("analytics", {
+      broadcastId,
+      peakListeners: 0,
+      totalUniqueListeners: 0,
+      messageCount: 0,
+      likeCount: 0,
+      shareCount: 0,
+      replayCount: 0,
+      downloadCount: 0,
+    });
+
+    return { broadcastId, code, created: true };
+  },
+});
+
 /** Update broadcast settings (metadata, thumbnails, privacy, quality, EQ, speed) at any time, even while live. */
 export const updateSettings = mutation({
   args: {

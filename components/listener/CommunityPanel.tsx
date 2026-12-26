@@ -58,6 +58,7 @@ export default function CommunityPanel({
       <div className="flex items-center gap-1 border-b border-[#242A27] bg-[#0D0F0E]/60 px-3 pt-3">
         <button
           type="button"
+          data-tour="live-chat"
           onClick={() => setTab("chat")}
           className={`flex items-center gap-2 rounded-t-xl border-x border-t px-4 py-2.5 text-sm font-semibold transition ${
             tab === "chat"
@@ -75,6 +76,7 @@ export default function CommunityPanel({
         </button>
         <button
           type="button"
+          data-tour="comments"
           onClick={() => setTab("comments")}
           className={`flex items-center gap-2 rounded-t-xl border-x border-t px-4 py-2.5 text-sm font-semibold transition ${
             tab === "comments"
