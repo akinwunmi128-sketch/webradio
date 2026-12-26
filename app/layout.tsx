@@ -113,7 +113,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
                   <Link href="/" className="transition hover:text-white">
                     Home
                   </Link>
-                  <Link href="/admin" className="transition hover:text-white">
+                  <Link href="/broadcast" className="transition hover:text-white">
                     Studio
                   </Link>
                 </nav>

@@ -51,6 +51,7 @@ export default defineSchema({
     ownerId: v.optional(v.id("users")),
     stationId: v.optional(v.id("stations")),
     code: v.string(), // 7-digit numeric code, e.g. "3486373"
+    liveRoomName: v.optional(v.string()), // Stable LiveKit room when a public code is edited.
     title: v.string(),
     description: v.string(),
     scheduledFor: v.number(),

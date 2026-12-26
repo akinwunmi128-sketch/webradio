@@ -753,9 +753,9 @@ const AudioStudio = forwardRef<AudioStudioHandle, Props>(function AudioStudio(
           Authorization: `Bearer ${authToken}`,
         },
         body: JSON.stringify({
-          room: broadcast.code,
+          room: broadcast.liveRoomName ?? broadcast.code,
           role: "admin",
-          identity: `admin-${broadcast.code}`,
+          identity: `admin-${broadcast.liveRoomName ?? broadcast.code}`,
         }),
       });
       const authData = await authRes.json();

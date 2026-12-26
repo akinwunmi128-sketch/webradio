@@ -30,6 +30,7 @@ import SpotifyEmbed from "./SpotifyEmbed";
 import FallbackAudioPlayer from "./FallbackAudioPlayer";
 import LiveAudioPlayer from "./LiveAudioPlayer";
 import OffAirRadioPlayer from "./OffAirRadioPlayer";
+import StationExperience from "./StationExperience";
 import ReplayAudioPlayer from "./ReplayAudioPlayer";
 import type { Quality } from "@/lib/admin-constants";
 
@@ -143,14 +144,10 @@ function BroadcastContent({ code }: Props) {
   }
 
   if (broadcast === null) {
-    return (
-      <StatusScreen
-        title="Broadcast not found"
-        message={`No broadcast exists for code ${code}. Double-check the 7-digit code or return home.`}
-        action={{ href: "/", label: "Enter another code" }}
-      />
-    );
+    return <StationExperience slug={code.toLowerCase()} />;
   }
+
+  const stationSlug = (broadcast as typeof broadcast & { stationSlug?: string }).stationSlug;
 
   const isPrivateLive =
     broadcast.status === "live" && broadcast.liveVisibility === "private";
@@ -194,13 +191,13 @@ function BroadcastContent({ code }: Props) {
           </Link>
           <div className="flex flex-wrap items-center justify-end gap-2">
             <span className="rounded-full border border-[#2A302D] bg-[#151918] px-3 py-1 font-mono text-xs text-[#9BA5A0]">
-              /{broadcast.code}
+              /{stationSlug ? `${stationSlug}/` : ""}{broadcast.code}
             </span>
             <ProductTour
               steps={LISTENER_TOUR_STEPS}
               storageKey="webradio-listener-tour"
-              buttonLabel="Guide me"
-              buttonClassName="inline-flex h-9 items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-2)] px-2.5 text-xs font-semibold text-[var(--text)] transition hover:border-[#3B3BF5]"
+              buttonLabel="?"
+              buttonClassName="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface-2)] text-xs font-semibold text-[var(--text)] transition hover:border-[#3B3BF5]"
             />
             <SiteTipsControl />
             <ThemeToggle />
@@ -227,7 +224,7 @@ function BroadcastContent({ code }: Props) {
             </div>
             <div className="flex flex-col justify-center">
               <div className="flex flex-wrap items-center gap-2">
-                <StatusPill status={broadcast.status} />
+                <StatusPill status={broadcast.status} broadcastMode={broadcast.broadcastMode} />
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2A302D] bg-[#161A18] px-2.5 py-0.5 text-[11px] text-[#9BA5A0]">
                   {broadcast.liveVisibility === "private" ? (
                     <EyeOff className="h-3 w-3" />
@@ -258,6 +255,7 @@ function BroadcastContent({ code }: Props) {
           broadcastId={broadcast._id}
           title={broadcast.title}
           analytics={analytics}
+          sharePath={stationSlug ? `/${stationSlug}/${broadcast.code}` : `/${broadcast.code}`}
         />
 
         <AnnouncementBanner message={broadcast.announcement} durationMode={broadcast.announcementDurationMode} durationMs={broadcast.announcementDurationMs} scope={broadcast.announcementScope} />
@@ -271,7 +269,7 @@ function BroadcastContent({ code }: Props) {
             <section className="rounded-2xl border border-[#2A302D] bg-gradient-to-b from-[#141722] to-[#0E1014] p-6 text-center">
               <div className="mb-3 flex justify-center">
                 {broadcast.broadcastMode === "premiere" ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[#3B3BF5] bg-[#0A08AB] px-3 py-1 text-xs font-bold uppercase tracking-wider text-white">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-white px-3 py-1 text-xs font-bold uppercase tracking-wider text-red-600">
                     <Sparkles className="h-3.5 w-3.5" /> PREMIERE
                   </span>
                 ) : (
@@ -296,6 +294,7 @@ function BroadcastContent({ code }: Props) {
           <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
             <LiveAudioPlayer
               code={broadcast.code}
+              roomName={broadcast.liveRoomName}
               broadcastQuality={broadcast.quality as Quality}
               broadcastMode={broadcast.broadcastMode ?? "live"}
               thumbnailUrl={thumbnailUrl}
@@ -351,7 +350,7 @@ function BroadcastContent({ code }: Props) {
         <footer className="pb-6 pt-2 text-center text-xs text-[#69726E]">
           Broadcaster?{" "}
           <Link
-            href="/admin"
+            href="/broadcast"
             className="text-[#9BA5A0] underline-offset-4 hover:text-white hover:underline"
           >
             Open Studio
@@ -364,24 +363,28 @@ function BroadcastContent({ code }: Props) {
 
 function StatusPill({
   status,
+  broadcastMode,
 }: {
   status: "scheduled" | "queued" | "live" | "ended" | "expired";
+  broadcastMode?: "live" | "premiere";
 }) {
+  const isPremiere = broadcastMode === "premiere" && (status === "live" || status === "scheduled");
   const styles = {
     scheduled: "border-[#2A302D] bg-[#1B201E] text-[#C2CBC7]",
     queued: "border-[#3B3BF5]/50 bg-[#0A08AB]/20 text-[#C6C6FF]",
-    live: "border-red-500/40 bg-red-500/15 text-red-300",
+    live: isPremiere ? "border-red-200 bg-white text-red-600" : "border-red-600 bg-red-600 text-white",
     ended: "border-[#0A08AB] bg-[#0A08AB]/25 text-[#B8B8FF]",
     expired: "border-[#2A302D] bg-[#121514] text-[#7F8B86]",
   } as const;
+  const style = isPremiere ? "border-red-200 bg-white text-red-600" : styles[status];
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider ${styles[status]}`}
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider ${style}`}
     >
-      {status === "live" && (
+      {status === "live" && !isPremiere && (
         <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-400" />
       )}
-      {status}
+      {isPremiere ? "premiere" : status}
     </span>
   );
 }

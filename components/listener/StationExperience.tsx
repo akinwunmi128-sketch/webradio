@@ -128,8 +128,8 @@ export default function StationExperience({ slug }: { slug: string }) {
             <ProductTour
               steps={STATION_TOUR_STEPS}
               storageKey="webradio-station-tour"
-              buttonLabel="Guide me"
-              buttonClassName="inline-flex h-9 items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-2)] px-2.5 text-xs font-semibold text-[var(--text)] transition hover:border-[#3B3BF5]"
+              buttonLabel="?"
+              buttonClassName="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface-2)] text-xs font-semibold text-[var(--text)] transition hover:border-[#3B3BF5]"
             />
             <SiteTipsControl />
             <ThemeToggle />
@@ -145,16 +145,16 @@ export default function StationExperience({ slug }: { slug: string }) {
             <div className="flex flex-wrap items-center gap-2">
               {broadcast ? (
                 mode === "premiere" ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[#3B3BF5] bg-[#0A08AB] px-3 py-1 text-xs font-bold uppercase tracking-wider text-white">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-white px-3 py-1 text-xs font-bold uppercase tracking-wider text-red-600">
                     <Sparkles className="h-3.5 w-3.5" /> PREMIERE
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-red-500/40 bg-red-500/15 px-3 py-1 text-xs font-bold uppercase tracking-wider text-red-300">
-                    <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" /> LIVE
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-red-600 bg-red-600 px-3 py-1 text-xs font-bold uppercase tracking-wider text-white">
+                    <span className="h-2 w-2 animate-pulse rounded-full bg-white" /> LIVE
                   </span>
                 )
               ) : upcomingPremiere ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#3B3BF5] bg-[#0A08AB]/30 px-3 py-1 text-xs font-bold uppercase tracking-wider text-[#C6C6FF]">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-white px-3 py-1 text-xs font-bold uppercase tracking-wider text-red-600">
                   <Sparkles className="h-3.5 w-3.5" /> PREMIERE ·{" "}
                   {formatCountdown(Math.max(0, upcomingPremiere.scheduledFor - now))}
                 </span>
@@ -181,6 +181,7 @@ export default function StationExperience({ slug }: { slug: string }) {
               broadcastId={broadcast._id}
               title={broadcast.title}
               analytics={analytics}
+              sharePath={`/${station.slug}/${broadcast.code}`}
             />
             <AnnouncementBanner message={broadcast.announcement} durationMode={broadcast.announcementDurationMode} durationMs={broadcast.announcementDurationMs} scope={broadcast.announcementScope} />
             <div data-tour="spotify-embed"><SpotifyEmbed url={broadcast.spotifyUrl || station.spotifyUrl} /></div>
@@ -198,6 +199,7 @@ export default function StationExperience({ slug }: { slug: string }) {
               ) : (
                 <LiveAudioPlayer
                   code={broadcast.code}
+                  roomName={broadcast.liveRoomName}
                   broadcastQuality={broadcast.quality as Quality}
                   broadcastMode={mode}
                   thumbnailUrl={broadcast.thumbnailResolvedUrl}

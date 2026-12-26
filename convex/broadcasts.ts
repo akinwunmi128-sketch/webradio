@@ -15,6 +15,23 @@ const CODE_LENGTH = 7;
 const MIN_CODE = 1_000_000;
 const MAX_CODE = 9_999_999;
 const MAX_CODE_ATTEMPTS = 25;
+const RESERVED_CODES = new Set(["admin", "api", "login", "studio", "broadcast", "station", "signin", "signout"]);
+
+function normalizeCustomCode(input: string) {
+  const code = input.trim().toLowerCase().replace(/\s+/g, "-");
+  if (code.length < 3 || code.length > 40 || !/^[a-z0-9-]+$/.test(code)) {
+    throw new ConvexError("Link code must be 3–40 characters using letters, numbers, or hyphens.");
+  }
+  if (RESERVED_CODES.has(code)) throw new ConvexError("That link code is reserved. Choose another.");
+  return code;
+}
+
+async function ensureCodeAvailable(ctx: Pick<QueryCtx, "db">, code: string, exceptId?: Id<"broadcasts">) {
+  const existing = await ctx.db.query("broadcasts").withIndex("by_code", (q) => q.eq("code", code)).first();
+  if (existing && existing._id !== exceptId) throw new ConvexError("That link code is already in use by another broadcast.");
+  const station = await ctx.db.query("stations").withIndex("by_slug", (q) => q.eq("slug", code)).first();
+  if (station) throw new ConvexError("That link code is already in use by a station.");
+}
 
 async function generateUniqueCode(ctx: Pick<QueryCtx, "db">): Promise<string> {
   for (let attempt = 0; attempt < MAX_CODE_ATTEMPTS; attempt++) {
@@ -25,7 +42,7 @@ async function generateUniqueCode(ctx: Pick<QueryCtx, "db">): Promise<string> {
       .query("broadcasts")
       .withIndex("by_code", (q) => q.eq("code", code))
       .first();
-    if (!existing) return code;
+    if (!existing && !RESERVED_CODES.has(code) && !(await ctx.db.query("stations").withIndex("by_slug", (q) => q.eq("slug", code)).first())) return code;
   }
   throw new ConvexError("Could not generate a unique broadcast code. Try again.");
 }
@@ -67,6 +84,7 @@ export const create = mutation({
   args: {
     title: v.string(),
     description: v.string(),
+    customCode: v.optional(v.string()),
     scheduledFor: v.number(),
     quality: qualityValidator,
     fallbackUrl: v.optional(v.string()),
@@ -91,7 +109,9 @@ export const create = mutation({
   handler: async (ctx, args) => {
     const ownerId = await requireAuthUser(ctx);
     const now = Date.now();
-    const code = await generateUniqueCode(ctx);
+    const customCode = args.customCode?.trim() ? normalizeCustomCode(args.customCode) : undefined;
+    if (customCode) await ensureCodeAvailable(ctx, customCode);
+    const code = customCode ?? (await generateUniqueCode(ctx));
     const isPrivate =
       args.isPrivate ??
       (args.liveVisibility === "private" ||
@@ -101,6 +121,7 @@ export const create = mutation({
       ownerId,
       stationId: args.stationId,
       code,
+      liveRoomName: code,
       title: args.title,
       description: args.description,
       scheduledFor: args.scheduledFor,
@@ -304,6 +325,7 @@ export const goLiveNow = mutation({
       }
       await ctx.db.patch(broadcast._id, {
         status: "live",
+        liveRoomName: broadcast.liveRoomName ?? broadcast.code,
         startedAt: now,
         scheduledFor: Math.min(broadcast.scheduledFor, now),
         endedAt: undefined,
@@ -329,6 +351,7 @@ export const goLiveNow = mutation({
     if (reusable) {
       await ctx.db.patch(reusable._id, {
         status: "live",
+        liveRoomName: reusable.liveRoomName ?? reusable.code,
         startedAt: now,
         scheduledFor: Math.min(reusable.scheduledFor, now),
         endedAt: undefined,
@@ -355,6 +378,7 @@ export const goLiveNow = mutation({
       ownerId,
       stationId,
       code,
+      liveRoomName: code,
       title,
       description,
       scheduledFor: now,
@@ -420,6 +444,23 @@ export const updateSettings = mutation({
   handler: (ctx, args) => applySettings(ctx, args),
 });
 
+/** Change the public route code for an owned scheduled or live broadcast. */
+export const updateCode = mutation({
+  args: { code: v.string(), newCode: v.string() },
+  handler: async (ctx, args) => {
+    const { broadcast } = await requireBroadcastOwner(ctx, args.code);
+    const newCode = normalizeCustomCode(args.newCode);
+    await ensureCodeAvailable(ctx, newCode, broadcast._id);
+    await ctx.db.patch(broadcast._id, {
+      code: newCode,
+      ...(broadcast.status === "live"
+        ? { liveRoomName: broadcast.liveRoomName ?? broadcast.code }
+        : {}),
+    });
+    return { code: newCode };
+  },
+});
+
 /** Quick privacy toggle helper for live and post-stream visibility. */
 export const updateVisibility = mutation({
   args: {
@@ -452,7 +493,7 @@ export const verifyOwner = query({
     if (!userId) return false;
     const broadcast = await ctx.db
       .query("broadcasts")
-      .withIndex("by_code", (q) => q.eq("code", args.code))
+      .withIndex("by_code", (q) => q.eq("code", args.code.trim().toLowerCase()))
       .first();
     return Boolean(broadcast && broadcast.ownerId === userId);
   },
@@ -464,14 +505,15 @@ export const getByCode = query({
   handler: async (ctx, args) => {
     return await ctx.db
       .query("broadcasts")
-      .withIndex("by_code", (q) => q.eq("code", args.code))
+      .withIndex("by_code", (q) => q.eq("code", args.code.trim().toLowerCase()))
       .first()
       .then(async (broadcast) => {
-        if (!broadcast || broadcast.announcement) return broadcast;
+        if (!broadcast) return broadcast;
         const station = broadcast.stationId ? await ctx.db.get(broadcast.stationId) : null;
-        if (!station?.announcement) return broadcast;
+        const withStationSlug = station ? { ...broadcast, stationSlug: station.slug } : broadcast;
+        if (broadcast.announcement || !station?.announcement) return withStationSlug;
         return {
-          ...broadcast,
+          ...withStationSlug,
           announcement: station.announcement,
           announcementDurationMode: station.announcementDurationMode,
           announcementDurationMs: station.announcementDurationMs,

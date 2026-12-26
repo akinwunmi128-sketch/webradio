@@ -22,12 +22,14 @@ type Props = {
   broadcastId: Id<"broadcasts">;
   title: string;
   analytics: ListenerAnalytics | undefined;
+  sharePath?: string;
 };
 
 export default function EngagementBar({
   broadcastId,
   title,
   analytics,
+  sharePath,
 }: Props) {
   const incrementLikeCount = useMutation(api.analytics.incrementLikeCount);
   const incrementShareCount = useMutation(api.analytics.incrementShareCount);
@@ -75,7 +77,7 @@ export default function EngagementBar({
   };
 
   const handleShare = async () => {
-    const url = window.location.href;
+    const url = new URL(sharePath ?? window.location.pathname, window.location.origin).toString();
     let shared = false;
 
     if (typeof navigator !== "undefined" && navigator.share) {

@@ -45,18 +45,16 @@ export async function getBroadcastMetadata(
   "use cache";
   cacheLife("seconds");
 
-  if (/^\d{7}$/.test(code)) {
-    const broadcast = await convexQuery<{
+  const broadcast = await convexQuery<{
       title: string;
       description: string;
       status: "scheduled" | "queued" | "live" | "ended" | "expired";
       thumbnailUrl?: string;
-    }>("broadcasts:getByCode", { code });
+    }>("broadcasts:getByCode", { code: code.toLowerCase() });
 
-    if (!broadcast) return null;
-
+  if (broadcast) {
     const thumbnailUrl = broadcast.thumbnailUrl
-      ? await convexQuery<string | null>("storage:getThumbnailUrl", { code })
+      ? await convexQuery<string | null>("storage:getThumbnailUrl", { code: code.toLowerCase() })
       : null;
 
     return {

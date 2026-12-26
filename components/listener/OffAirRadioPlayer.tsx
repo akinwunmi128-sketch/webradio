@@ -16,6 +16,7 @@ import { SiteTip } from "@/components/SiteTips";
 export type OffAirTrack = {
   id: string;
   name: string;
+  artist?: string;
   streamUrl: string;
   durationMs?: number;
 };
@@ -42,12 +43,16 @@ export default function OffAirRadioPlayer({ tracks, shuffle, loop = true, starte
   const [speed, setSpeed] = useState<number>(1);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [error, setError] = useState("");
+  const [search, setSearch] = useState("");
   const [serverNow, setServerNow] = useState(() => Date.now());
   const pendingSeekRef = useRef<number | null>(null);
   const syncedTrackRef = useRef<string | null>(null);
 
   const safeIndex = tracks.length === 0 ? 0 : Math.min(index, tracks.length - 1);
   const currentTrack = tracks[safeIndex];
+  const filteredTracks = tracks
+    .map((track, trackIndex) => ({ track, trackIndex }))
+    .filter(({ track }) => `${track.name} ${track.artist ?? ""}`.toLowerCase().includes(search.trim().toLowerCase()));
   const streamUrl = currentTrack?.streamUrl ?? "";
   const synchronized = startedAt !== undefined && startedAt !== null && totalDurationMs > 0 && tracks.every(track => (track.durationMs ?? 0) > 0);
 
@@ -197,6 +202,36 @@ export default function OffAirRadioPlayer({ tracks, shuffle, loop = true, starte
           {currentTrack?.name}
         </p>
       </div>
+
+      {tracks.length > 1 && (
+        <div className="mt-4">
+          <label htmlFor="offair-track-search" className="sr-only">Search playlist</label>
+          <input
+            id="offair-track-search"
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search tracks or artists"
+            className="w-full rounded-lg border border-[#2A302D] bg-[#0D0F0E] px-3 py-2 text-sm text-white placeholder-[#7F8B86] outline-none focus:border-[#3B3BF5]"
+          />
+          {search.trim() && (
+            <ul className="mt-2 max-h-36 space-y-1 overflow-y-auto" aria-label="Matching tracks">
+              {filteredTracks.map(({ track, trackIndex }) => (
+                <li key={track.id}>
+                  <button
+                    type="button"
+                    onClick={() => setIndex(trackIndex)}
+                    className={`w-full truncate rounded-md px-2.5 py-2 text-left text-xs transition hover:bg-[#0A08AB]/25 ${trackIndex === safeIndex ? "text-white" : "text-[#B6C0BC]"}`}
+                  >
+                    {track.artist ? `${track.artist} — ` : ""}{track.name}
+                  </button>
+                </li>
+              ))}
+              {filteredTracks.length === 0 && <li className="px-2.5 py-2 text-xs text-[#7F8B86]">No matching tracks</li>}
+            </ul>
+          )}
+        </div>
+      )}
 
       {autoplayBlocked && (
         <button

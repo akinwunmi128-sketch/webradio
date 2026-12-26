@@ -31,6 +31,7 @@ const QUALITY_CUTOFF_HZ: Record<QualityPreference, number> = {
 
 type Props = {
   code: string;
+  roomName?: string;
   broadcastQuality: Quality;
   broadcastMode?: "live" | "premiere";
   thumbnailUrl?: string | null;
@@ -38,6 +39,7 @@ type Props = {
 
 export default function LiveAudioPlayer({
   code,
+  roomName,
   broadcastQuality,
   broadcastMode = "live",
   thumbnailUrl,
@@ -166,7 +168,7 @@ export default function LiveAudioPlayer({
     const connect = async () => {
       try {
         const res = await fetch(
-          `/api/livekit?room=${encodeURIComponent(code)}&role=listener`,
+          `/api/livekit?room=${encodeURIComponent(roomName ?? code)}&role=listener`,
           { cache: "no-store" },
         );
         const data = await res.json();
@@ -233,7 +235,7 @@ export default function LiveAudioPlayer({
       analyserRef.current = null;
       filterRef.current = null;
     };
-  }, [code, stopVisualizer]);
+  }, [code, roomName, stopVisualizer]);
 
   const selectQuality = (next: QualityPreference) => {
     setQualityPref(next);

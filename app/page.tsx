@@ -60,7 +60,7 @@ export default function HomePage() {
 
       <footer className="mt-8 text-center text-xs text-[#69726E]">
         Are you the broadcaster?{" "}
-        <Link href="/admin" className="text-[#9BA5A0] underline-offset-4 hover:text-white hover:underline">
+        <Link href="/broadcast" className="text-[#9BA5A0] underline-offset-4 hover:text-white hover:underline">
           Open Studio
         </Link>
       </footer>

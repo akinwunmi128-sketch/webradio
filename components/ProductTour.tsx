@@ -160,7 +160,8 @@ export default function ProductTour({
       <button
         type="button"
         onClick={start}
-        aria-label={buttonLabel}
+        aria-label={buttonLabel === "?" ? "Open site guide" : buttonLabel}
+        title={buttonLabel === "?" ? "Open site guide" : undefined}
         className={buttonClassName}
       >
         {buttonLabel}
