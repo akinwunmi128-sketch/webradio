@@ -2,7 +2,13 @@ import { authTables } from "@convex-dev/auth/server";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
-export const BROADCAST_STATUSES = ["scheduled", "live", "ended", "expired"] as const;
+export const BROADCAST_STATUSES = [
+  "scheduled",
+  "queued",
+  "live",
+  "ended",
+  "expired",
+] as const;
 export const AUDIO_QUALITIES = ["low", "standard", "high"] as const;
 export const VISIBILITIES = ["public", "private"] as const;
 export const PLAYBACK_SPEEDS = [0.75, 1, 1.25, 1.5, 2] as const;
@@ -25,6 +31,9 @@ export default defineSchema({
     slug: v.string(), // unique URL-safe slug, e.g. "daniels-radio"
     displayName: v.string(),
     bio: v.optional(v.string()),
+    announcement: v.optional(v.string()),
+    announcementDurationMode: v.optional(v.union(v.literal("permanent"), v.literal("temporary"))),
+    announcementDurationMs: v.optional(v.number()),
     fallbackPlaylist: v.optional(v.array(fallbackTrack)),
     fallbackEnabled: v.optional(v.boolean()),
     fallbackShuffle: v.optional(v.boolean()),
@@ -43,6 +52,7 @@ export default defineSchema({
     scheduledFor: v.number(),
     status: v.union(
       v.literal("scheduled"),
+      v.literal("queued"),
       v.literal("live"),
       v.literal("ended"),
       v.literal("expired"),
@@ -54,6 +64,10 @@ export default defineSchema({
     premiereDurationMs: v.optional(v.number()),
     quality: v.union(v.literal("low"), v.literal("standard"), v.literal("high")),
     thumbnailUrl: v.optional(v.string()), // Convex storage ID or external image URL
+    announcement: v.optional(v.string()),
+    announcementScope: v.optional(v.union(v.literal("event"), v.literal("station"))),
+    announcementDurationMode: v.optional(v.union(v.literal("permanent"), v.literal("temporary"))),
+    announcementDurationMs: v.optional(v.number()),
     liveVisibility: v.union(v.literal("public"), v.literal("private")),
     postStreamVisibility: v.union(v.literal("public"), v.literal("private")),
     eqLow: v.optional(v.number()), // -12..+12 dB
@@ -82,6 +96,7 @@ export default defineSchema({
     peakListeners: v.number(),
     totalUniqueListeners: v.number(),
     messageCount: v.number(),
+    commentCount: v.optional(v.number()),
     likeCount: v.number(),
     shareCount: v.number(),
     replayCount: v.number(),

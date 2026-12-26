@@ -118,7 +118,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
                   </Link>
                 </nav>
                 <p className="text-[11px] text-[#6B7570]">
-                  Webradio by Daniel Akinwunmi &copy; 2026
+                  Webradio by <a href="https://akinwunmi-daniel-portfolio-ajc7.vercel.app/" target="_blank" rel="noopener noreferrer" className="underline-offset-2 hover:text-white hover:underline">Daniel Akinwunmi</a> &copy; 2026
                 </p>
               </div>
             </div>

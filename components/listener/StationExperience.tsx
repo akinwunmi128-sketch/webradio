@@ -6,6 +6,8 @@ import { useMutation, useQuery } from "convex/react";
 import { Radio, Sparkles } from "lucide-react";
 import ProductTour, { type TourStep } from "@/components/ProductTour";
 import ThemeToggle from "@/components/ThemeToggle";
+import AnnouncementBanner from "./AnnouncementBanner";
+import { SiteTip, SiteTipsControl } from "@/components/SiteTips";
 import { api } from "@/convex/_generated/api";
 import type { Quality } from "@/lib/admin-constants";
 import { formatCountdown, getListenerId } from "@/lib/listener-utils";
@@ -19,9 +21,13 @@ import PremiereSyncPlayer from "./PremiereSyncPlayer";
 const STATION_TOUR_STEPS: TourStep[] = [
   {
     target: "audio-player",
-    title: "Live, Premiere & Off-Air Badges",
-    body: "This permanent station link plays whatever is live or premiering immediately, or loops the broadcaster's off-air playlist when off-air.",
+    title: "Live, Premiere & Off-Air Badge",
+    body: "This permanent station link plays live events, Premieres, or the broadcaster's Off-Air playlist.",
   },
+  { target: "listener-counters", title: "Compact Listener Counters", body: "Likes, downloads, shares, comments, and active listeners appear as compact icon and number counters." },
+  { target: "playback-speed", title: "Playback Speed", body: "Speed controls work for Premieres and Off-Air music, and stay unavailable during live broadcasts." },
+  { target: "announcement-banner", title: "Broadcaster Announcements", body: "Station-wide or event-specific messages appear here and can be dismissed." },
+  { target: "auto-roll-tip", title: "Automatic Event Changes", body: "Live events and premieres roll over automatically without refreshing the station page." },
   {
     target: "live-chat",
     title: "Live Chat",
@@ -111,7 +117,7 @@ export default function StationExperience({ slug }: { slug: string }) {
             </span>
             <span className="text-sm font-semibold tracking-tight">WebRadio</span>
           </Link>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <span className="rounded-full border border-[#2A302D] bg-[#151918] px-3 py-1 font-mono text-xs text-[#9BA5A0]">
               /{station.slug}
             </span>
@@ -121,6 +127,7 @@ export default function StationExperience({ slug }: { slug: string }) {
               buttonLabel="Guide me"
               buttonClassName="inline-flex h-9 items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-2)] px-2.5 text-xs font-semibold text-[var(--text)] transition hover:border-[#3B3BF5]"
             />
+            <SiteTipsControl />
             <ThemeToggle />
           </div>
         </div>
@@ -171,6 +178,8 @@ export default function StationExperience({ slug }: { slug: string }) {
               title={broadcast.title}
               analytics={analytics}
             />
+            <AnnouncementBanner message={broadcast.announcement} durationMode={broadcast.announcementDurationMode} durationMs={broadcast.announcementDurationMs} scope={broadcast.announcementScope} />
+            <SiteTip id="listener-player" tourTarget="auto-roll-tip">No refresh needed—live events and premieres start automatically here.</SiteTip>
             <div data-tour="audio-player" className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
               {mode === "premiere" && broadcast.premiereStreamUrl ? (
                 <PremiereSyncPlayer
@@ -185,6 +194,7 @@ export default function StationExperience({ slug }: { slug: string }) {
                   code={broadcast.code}
                   broadcastQuality={broadcast.quality as Quality}
                   broadcastMode={mode}
+                  thumbnailUrl={broadcast.thumbnailResolvedUrl}
                 />
               )}
               <CommunityPanel broadcastId={broadcast._id} status="live" />
@@ -192,6 +202,8 @@ export default function StationExperience({ slug }: { slug: string }) {
           </>
         ) : (
           <div data-tour="audio-player">
+            <AnnouncementBanner message={station.announcement} durationMode={station.announcementDurationMode} durationMs={station.announcementDurationMs} scope="station" />
+            <SiteTip id="listener-player" tourTarget="auto-roll-tip">No refresh needed—live events and premieres start automatically here.</SiteTip>
             {offAirActive ? (
               <OffAirRadioPlayer
                 tracks={playlist.tracks}

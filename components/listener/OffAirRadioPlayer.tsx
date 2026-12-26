@@ -10,6 +10,8 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { PLAYBACK_SPEEDS } from "@/lib/admin-constants";
+import { SiteTip } from "@/components/SiteTips";
 
 export type OffAirTrack = {
   id: string;
@@ -33,6 +35,7 @@ export default function OffAirRadioPlayer({ tracks, shuffle }: Props) {
   const [index, setIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [volume, setVolume] = useState(0.85);
+  const [speed, setSpeed] = useState<number>(1);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [error, setError] = useState("");
 
@@ -54,6 +57,10 @@ export default function OffAirRadioPlayer({ tracks, shuffle }: Props) {
   useEffect(() => {
     if (audioRef.current) audioRef.current.volume = volume;
   }, [volume]);
+
+  useEffect(() => {
+    if (audioRef.current) audioRef.current.playbackRate = speed;
+  }, [speed, streamUrl]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -191,6 +198,28 @@ export default function OffAirRadioPlayer({ tracks, shuffle }: Props) {
           />
         </div>
       </div>
+
+      <div data-tour="playback-speed" className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#242A27] pt-3">
+        <span className="text-[11px] uppercase tracking-wider text-[#7F8B86]">Speed</span>
+        <div className="flex items-center gap-1 rounded-lg border border-[#2A302D] bg-[#0D0F0E] p-1">
+          {PLAYBACK_SPEEDS.map((value) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => setSpeed(value)}
+              className={`rounded-md px-2 py-1 font-mono text-[11px] font-semibold transition ${
+                speed === value
+                  ? "bg-[#0A08AB] text-white"
+                  : "text-[#9BA5A0] hover:text-white"
+              }`}
+              aria-pressed={speed === value}
+            >
+              {value}x
+            </button>
+          ))}
+        </div>
+      </div>
+      <SiteTip id="listener-speed">Speed controls work for Off-Air music (and Premieres; disabled during live broadcasts).</SiteTip>
 
       {error && <p className="mt-3 text-xs text-red-400">{error}</p>}
       <p className="mt-3 text-[11px] text-[#69726E]">

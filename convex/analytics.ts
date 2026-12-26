@@ -139,6 +139,7 @@ export const getByBroadcast = query({
       peakListeners: analytics?.peakListeners ?? 0,
       totalUniqueListeners: analytics?.totalUniqueListeners ?? 0,
       messageCount: analytics?.messageCount ?? 0,
+      commentCount: analytics?.commentCount ?? 0,
       likeCount: analytics?.likeCount ?? 0,
       shareCount: analytics?.shareCount ?? 0,
       replayCount: analytics?.replayCount ?? 0,

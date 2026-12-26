@@ -12,7 +12,7 @@ import {
 import CommentsPanel from "./CommentsPanel";
 import LiveChat, { type ChatStatus } from "./LiveChat";
 
-type Status = "scheduled" | "live" | "ended" | "expired";
+type Status = "scheduled" | "queued" | "live" | "ended" | "expired";
 
 type Props = {
   broadcastId: Id<"broadcasts">;
@@ -50,7 +50,7 @@ export default function CommunityPanel({
   };
 
   const chatStatus: ChatStatus =
-    status === "live" ? "live" : status === "scheduled" ? "scheduled" : "replay";
+    status === "live" ? "live" : status === "scheduled" || status === "queued" ? "scheduled" : "replay";
 
   return (
     <section className="flex h-[560px] flex-col overflow-hidden rounded-2xl border border-[#242A27] bg-[#121514]">

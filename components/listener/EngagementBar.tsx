@@ -6,6 +6,7 @@ import {
   Check,
   Download,
   Heart,
+  MessageCircle,
   MessageSquare,
   Share2,
   Users,
@@ -107,13 +108,13 @@ export default function EngagementBar({
   const stats = [
     { label: "Active Listeners", value: analytics?.activeListeners ?? 0, icon: Users },
     { label: "Likes", value: analytics?.likeCount ?? 0, icon: Heart },
-    { label: "Comments", value: analytics?.messageCount ?? 0, icon: MessageSquare },
+    { label: "Comments", value: analytics?.commentCount ?? 0, icon: MessageSquare },
     { label: "Shares", value: analytics?.shareCount ?? 0, icon: Share2 },
     { label: "Downloads", value: analytics?.downloadCount ?? 0, icon: Download },
   ];
 
   return (
-    <section className="rounded-2xl border border-[#242A27] bg-[#121514] p-4 sm:p-5">
+    <section data-tour="listener-counters" className="space-y-2">
       <div className="flex flex-wrap items-center gap-2.5">
         <button
           type="button"
@@ -141,20 +142,26 @@ export default function EngagementBar({
           )}
           {shareLabel ?? "Share"}
         </button>
+        <button
+          type="button"
+          onClick={() => document.querySelector<HTMLButtonElement>('[data-tour="comments"]')?.click()}
+          className={SECONDARY_BUTTON}
+        >
+          <MessageCircle className="h-4 w-4" /> Comment
+        </button>
       </div>
 
-      <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-1 py-1.5 text-xs text-[var(--text-muted)]">
         {stats.map(({ label, value, icon: Icon }) => (
-          <div
+          <span
             key={label}
-            className="rounded-xl border border-[#242A27] bg-[#161A18] px-3 py-2.5"
+            aria-label={`${label}: ${value}`}
+            title={label}
+            className="inline-flex items-center gap-1.5"
           >
-            <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-[#8D9893]">
-              <Icon className="h-3 w-3 shrink-0 text-[#5B5BFF]" />
-              <span className="truncate">{label}</span>
-            </div>
-            <div className="mt-1 font-mono text-lg font-semibold text-white">{value}</div>
-          </div>
+            <Icon className="h-3.5 w-3.5 shrink-0 text-[#5B5BFF]" />
+            <span className="font-mono font-semibold text-[var(--text)]">{value}</span>
+          </span>
         ))}
       </div>
     </section>

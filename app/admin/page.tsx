@@ -28,10 +28,12 @@ import {
   Users,
 } from "lucide-react";
 import AudioStudio, { type AudioStudioHandle } from "@/components/admin/AudioStudio";
+import AnnouncementEditor from "@/components/admin/AnnouncementEditor";
 import ModerationPanel from "@/components/admin/ModerationPanel";
 import OffAirPlaylist from "@/components/admin/OffAirPlaylist";
 import ProductTour, { type TourStep } from "@/components/ProductTour";
 import ThemeToggle from "@/components/ThemeToggle";
+import { SiteTip, SiteTipsControl } from "@/components/SiteTips";
 import { api } from "@/convex/_generated/api";
 import type { Doc } from "@/convex/_generated/dataModel";
 import {
@@ -53,6 +55,7 @@ type AnalyticsData = {
   peakListeners: number;
   totalUniqueListeners: number;
   messageCount: number;
+  commentCount?: number;
   likeCount: number;
   shareCount: number;
   replayCount: number;
@@ -71,9 +74,44 @@ const STUDIO_TOUR_STEPS: TourStep[] = [
     body: "Switch between LIVE (real-time mic/deck) and PREMIERE (pre-recorded debut), toggle listener downloads, and tap Go Live Now.",
   },
   {
+    target: "sequential-queue",
+    title: "Sequential Schedule Queue",
+    body: "Clashing schedules queue automatically. The next Premiere starts after the active event ends.",
+  },
+  {
     target: "schedule-broadcast",
     title: "Schedule a Live or Premiere",
-    body: "Plan ahead: choose Live or Premiere, pre-upload a Premiere audio file, set privacy (public station vs. private 7-digit code), and control downloads.",
+    body: "Plan ahead, upload Premiere audio before airtime, and choose public station access or a private 7-digit code.",
+  },
+  {
+    target: "live-override-tip",
+    title: "Live Override",
+    body: "Need to break in? Starting a Live broadcast lets you end a running Premiere immediately.",
+  },
+  {
+    target: "announcement-editor",
+    title: "Info & Announcement Messages",
+    body: "Post a message for this event or your whole station. Choose whether it stays visible or dismisses after listeners tune in.",
+  },
+  {
+    target: "share-link",
+    title: "Permanent Link vs. Private Code",
+    body: "Share your permanent station link for public shows; use a 7-digit code only for private sessions.",
+  },
+  {
+    target: "audio-processing",
+    title: "Studio Audio Meter & Processing",
+    body: "Watch the live OBS-style meter and use high-pass noise reduction, compression, and limiting to keep audio clear and controlled.",
+  },
+  {
+    target: "playback-speed",
+    title: "Premiere Playback Speed",
+    body: "Set speed when previewing Premiere audio. Listener speed controls are available for Premieres and Off-Air music only.",
+  },
+  {
+    target: "schedule-broadcast",
+    title: "Schedule Details",
+    body: "Choose Live or Premiere, upload a Premiere file before airtime, set privacy, and control downloads.",
   },
   {
     target: "off-air-playlist",
@@ -84,11 +122,6 @@ const STUDIO_TOUR_STEPS: TourStep[] = [
     target: "eq-controls",
     title: "3-Band Equalizer",
     body: "Shape Low (250 Hz), Mid (1 kHz), and High (4 kHz) from -12 to +12 dB in real time on both the live stream and replay.",
-  },
-  {
-    target: "share-link",
-    title: "Session & Station Share Link",
-    body: "Copy your permanent station link for public streams or the /[code] link for private sessions — listeners tune in with zero login.",
   },
   {
     target: "moderation",
@@ -253,12 +286,24 @@ function AdminStudio() {
 
   const handleGoLiveNow = async () => {
     if (goingLive) return;
+    const activePremiere = broadcasts?.find(
+      (b) => b.status === "live" && b.broadcastMode === "premiere",
+    );
+    let overrideActive = false;
+    if (activePremiere && instantMode === "live") {
+      const confirmed = window.confirm(
+        "A premiere is currently playing. End it and go Live now?",
+      );
+      if (!confirmed) return;
+      overrideActive = true;
+    }
     setGoingLive(true);
     try {
       const result = await goLiveNow({
         title: instantTitle.trim() || undefined,
         broadcastMode: instantMode,
         allowDownload: instantAllowDownload,
+        overrideActive,
         stationId: myStation?._id,
       });
       setSelectedCode(result.code);
@@ -352,6 +397,7 @@ function AdminStudio() {
               buttonClassName="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 py-2 text-xs font-semibold text-[var(--text)] transition hover:border-[#3B3BF5]"
             />
             <ThemeToggle />
+            <SiteTipsControl />
             {viewer && (
               <div className="flex items-center gap-2.5 rounded-lg border border-[#242A27] bg-[#141816] px-2.5 py-1.5">
                 {viewer.image ? (
@@ -553,6 +599,7 @@ function AdminStudio() {
             </div>
           </div>
         </section>
+        <SiteTip id="admin-live-override" tourTarget="live-override-tip">Need to break in? Starting a Live broadcast lets you end a running Premiere immediately.</SiteTip>
 
         <div className="grid gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
           {/* Left column: create form + broadcasts list */}
@@ -567,8 +614,9 @@ function AdminStudio() {
               uploadThumbnail={uploadThumbnail}
               uploadAudio={uploadThumbnail}
             />
+            <SiteTip id="admin-scheduler">Clashing schedules never cut each other off—the next event queues automatically.</SiteTip>
 
-            <section className="rounded-2xl border border-[#242A27] bg-[#121514] p-5">
+            <section data-tour="sequential-queue" className="rounded-2xl border border-[#242A27] bg-[#121514] p-5">
               <div className="mb-4 flex items-center justify-between">
                 <h2 className="text-lg font-semibold">Broadcasts</h2>
                 <span className="rounded-full bg-[#1B201E] px-2.5 py-1 text-xs text-[#9BA5A0]">
@@ -732,6 +780,14 @@ function AdminStudio() {
                 </section>
 
                 <AnalyticsStrip analytics={analytics} />
+                <SiteTip id="admin-share-link">Share your permanent link for public shows; use a 7-digit code only for private sessions.</SiteTip>
+
+                <AnnouncementEditor
+                  key={`${selected._id}-${myStation?.updatedAt ?? 0}`}
+                  broadcast={selected}
+                  station={myStation}
+                  onNotice={showNotice}
+                />
 
                 <AudioStudio
                   ref={studioRef}
@@ -784,6 +840,7 @@ function formatElapsed(ms: number): string {
 function StatusBadge({ status }: { status: Doc<"broadcasts">["status"] }) {
   const styles: Record<Doc<"broadcasts">["status"], string> = {
     scheduled: "border-[#2A302D] bg-[#1B201E] text-[#C2CBC7]",
+    queued: "border-[#3B3BF5]/50 bg-[#0A08AB]/20 text-[#C6C6FF]",
     live: "border-red-500/40 bg-red-500/15 text-red-300",
     ended: "border-[#0A08AB] bg-[#0A08AB]/25 text-[#B8B8FF]",
     expired: "border-[#2A302D] bg-[#121514] text-[#7F8B86]",
@@ -805,37 +862,27 @@ function AnalyticsStrip({
 }) {
   const items = [
     { label: "Active Listeners", value: analytics?.activeListeners ?? 0, icon: Users },
-    { label: "Peak Listeners", value: analytics?.peakListeners ?? 0, icon: Radio },
     { label: "Likes", value: analytics?.likeCount ?? 0, icon: Heart },
-    { label: "Chat Messages", value: analytics?.messageCount ?? 0, icon: MessageSquare },
+    { label: "Comments", value: analytics?.commentCount ?? 0, icon: MessageSquare },
     { label: "Shares", value: analytics?.shareCount ?? 0, icon: Share2 },
     { label: "Downloads", value: analytics?.downloadCount ?? 0, icon: Download },
   ];
   return (
-    <section className="rounded-2xl border border-[#242A27] bg-[#121514] p-5">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold uppercase tracking-[0.16em] text-[#9BA5A0]">
-          Live Analytics
-        </h2>
-        <span className="text-xs text-[#7F8B86]">
-          Unique listeners: {analytics?.totalUniqueListeners ?? 0} · Replays:{" "}
-          {analytics?.replayCount ?? 0}
-        </span>
-      </div>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+    <section aria-label="Live analytics" className="flex flex-wrap items-center gap-x-4 gap-y-2 py-1 text-xs text-[var(--text-muted)]">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         {items.map(({ label, value, icon: Icon }) => (
-          <div
+          <span
             key={label}
-            className="rounded-xl border border-[#242A27] bg-[#161A18] p-3.5"
+            title={label}
+            aria-label={`${label}: ${value}`}
+            className="inline-flex items-center gap-1.5"
           >
-            <div className="flex items-center gap-2 text-[11px] uppercase tracking-wider text-[#8D9893]">
-              <Icon className="h-3.5 w-3.5 text-[#5B5BFF]" />
-              <span className="truncate">{label}</span>
-            </div>
-            <div className="mt-2 font-mono text-2xl font-semibold text-white">{value}</div>
-          </div>
+            <Icon className="h-3.5 w-3.5 text-[#5B5BFF]" />
+            <span className="font-mono font-semibold text-[var(--text)]">{value}</span>
+          </span>
         ))}
       </div>
+      <span className="text-[11px]">Peak {analytics?.peakListeners ?? 0} · Unique {analytics?.totalUniqueListeners ?? 0} · Replays {analytics?.replayCount ?? 0}</span>
     </section>
   );
 }

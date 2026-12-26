@@ -46,13 +46,16 @@ export const postComment = mutation({
     const userId = await getAuthUserId(ctx);
     const isBroadcaster = Boolean(userId && broadcast.ownerId === userId);
 
-    return await ctx.db.insert("comments", {
+    const commentId = await ctx.db.insert("comments", {
       broadcastId: args.broadcastId,
       authorName,
       text: trimmedText,
       isBroadcaster,
       createdAt: Date.now(),
     });
+    const analytics = await ctx.db.query("analytics").withIndex("by_broadcastId", q => q.eq("broadcastId", args.broadcastId)).first();
+    if (analytics) await ctx.db.patch(analytics._id, { commentCount: (analytics.commentCount ?? 0) + 1 });
+    return commentId;
   },
 });
 
@@ -73,6 +76,8 @@ export const deleteComment = mutation({
       throw new ConvexError("You do not have permission to moderate this broadcast");
     }
     await ctx.db.delete(args.commentId);
+    const analytics = await ctx.db.query("analytics").withIndex("by_broadcastId", q => q.eq("broadcastId", comment.broadcastId)).first();
+    if (analytics) await ctx.db.patch(analytics._id, { commentCount: Math.max(0, (analytics.commentCount ?? 0) - 1) });
     return args.commentId;
   },
 });

@@ -7,6 +7,7 @@ import { getBroadcastMetadata } from "@/lib/listener-metadata";
 
 const STATUS_LABELS = {
   live: "Live now",
+  queued: "Queued next",
   scheduled: "Scheduled",
   ended: "Replay ready for 21 days",
   expired: "Replay expired",

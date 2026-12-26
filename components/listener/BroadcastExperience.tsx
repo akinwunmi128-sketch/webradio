@@ -19,11 +19,13 @@ import {
 } from "lucide-react";
 import ProductTour, { type TourStep } from "@/components/ProductTour";
 import ThemeToggle from "@/components/ThemeToggle";
+import { SiteTip, SiteTipsControl } from "@/components/SiteTips";
 import { api } from "@/convex/_generated/api";
 import { formatDateTime } from "@/lib/admin-constants";
 import { formatCountdown, getListenerId } from "@/lib/listener-utils";
 import CommunityPanel from "./CommunityPanel";
 import EngagementBar from "./EngagementBar";
+import AnnouncementBanner from "./AnnouncementBanner";
 import FallbackAudioPlayer from "./FallbackAudioPlayer";
 import LiveAudioPlayer from "./LiveAudioPlayer";
 import OffAirRadioPlayer from "./OffAirRadioPlayer";
@@ -37,9 +39,13 @@ type Props = {
 const LISTENER_TOUR_STEPS: TourStep[] = [
   {
     target: "audio-player",
-    title: "Live, Premiere & Off-Air Badges",
-    body: "Tune in with zero login. The player badge shows LIVE (pulsing red), PREMIERE (royal blue), or OFF-AIR when playing station music.",
+    title: "Live, Premiere & Off-Air Badge",
+    body: "Tune in with zero login. The player shows whether this is Live, a Premiere, or Off-Air music.",
   },
+  { target: "listener-counters", title: "Compact Listener Counters", body: "Likes, downloads, shares, comments, and active listeners appear as compact icon and number counters." },
+  { target: "playback-speed", title: "Playback Speed", body: "Speed controls are available for Premieres and Off-Air music. Live broadcasts stay at real-time speed." },
+  { target: "announcement-banner", title: "Broadcaster Announcements", body: "Read the broadcaster's event or station message here. Temporary notices dismiss after their chosen time and can be closed sooner." },
+  { target: "auto-roll-tip", title: "Automatic Event Changes", body: "No refresh needed—live events and premieres start automatically here." },
   {
     target: "live-chat",
     title: "Live Chat",
@@ -181,7 +187,7 @@ function BroadcastContent({ code }: Props) {
             </span>
             <span className="text-sm font-semibold tracking-tight">WebRadio</span>
           </Link>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <span className="rounded-full border border-[#2A302D] bg-[#151918] px-3 py-1 font-mono text-xs text-[#9BA5A0]">
               /{broadcast.code}
             </span>
@@ -191,6 +197,7 @@ function BroadcastContent({ code }: Props) {
               buttonLabel="Guide me"
               buttonClassName="inline-flex h-9 items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-2)] px-2.5 text-xs font-semibold text-[var(--text)] transition hover:border-[#3B3BF5]"
             />
+            <SiteTipsControl />
             <ThemeToggle />
           </div>
         </div>
@@ -248,6 +255,9 @@ function BroadcastContent({ code }: Props) {
           analytics={analytics}
         />
 
+        <AnnouncementBanner message={broadcast.announcement} durationMode={broadcast.announcementDurationMode} durationMs={broadcast.announcementDurationMs} scope={broadcast.announcementScope} />
+        <SiteTip id="listener-player" tourTarget="auto-roll-tip">No refresh needed—live events and premieres start automatically here.</SiteTip>
+
         {/* Lifecycle state */}
         <div data-tour="audio-player" className="space-y-5">
         {broadcast.status === "scheduled" && (
@@ -282,6 +292,7 @@ function BroadcastContent({ code }: Props) {
               code={broadcast.code}
               broadcastQuality={broadcast.quality as Quality}
               broadcastMode={broadcast.broadcastMode ?? "live"}
+              thumbnailUrl={thumbnailUrl}
             />
             <CommunityPanel broadcastId={broadcast._id} status={broadcast.status} />
           </div>
@@ -343,9 +354,14 @@ function BroadcastContent({ code }: Props) {
   );
 }
 
-function StatusPill({ status }: { status: "scheduled" | "live" | "ended" | "expired" }) {
+function StatusPill({
+  status,
+}: {
+  status: "scheduled" | "queued" | "live" | "ended" | "expired";
+}) {
   const styles = {
     scheduled: "border-[#2A302D] bg-[#1B201E] text-[#C2CBC7]",
+    queued: "border-[#3B3BF5]/50 bg-[#0A08AB]/20 text-[#C6C6FF]",
     live: "border-red-500/40 bg-red-500/15 text-red-300",
     ended: "border-[#0A08AB] bg-[#0A08AB]/25 text-[#B8B8FF]",
     expired: "border-[#2A302D] bg-[#121514] text-[#7F8B86]",

@@ -33,12 +33,14 @@ type Props = {
   code: string;
   broadcastQuality: Quality;
   broadcastMode?: "live" | "premiere";
+  thumbnailUrl?: string | null;
 };
 
 export default function LiveAudioPlayer({
   code,
   broadcastQuality,
   broadcastMode = "live",
+  thumbnailUrl,
 }: Props) {
   const [status, setStatus] = useState<"connecting" | "ready" | "error">(
     "connecting",
@@ -269,7 +271,12 @@ export default function LiveAudioPlayer({
       </div>
 
       {/* Visualizer */}
-      <div className="mt-6 flex h-28 items-end justify-center gap-1.5 rounded-xl border border-[#242A44] bg-[#0D0F0E]/70 px-4 py-4">
+      <div className="relative mt-6 flex aspect-video items-end justify-center gap-1.5 overflow-hidden rounded-xl border border-[#242A44] bg-[#0D0F0E]/70 px-4 py-4">
+        {thumbnailUrl && <>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={thumbnailUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />
+          <div className="absolute inset-0 bg-black/35" />
+        </>}
         {bars.map((level, index) => (
           <div
             key={index}
@@ -277,6 +284,9 @@ export default function LiveAudioPlayer({
             style={{ height: `${Math.max(8, level * 100)}%` }}
           />
         ))}
+        <button type="button" onClick={() => void togglePlay()} disabled={status === "error"} aria-label={playing ? "Pause live audio" : "Play live audio"} className="absolute left-1/2 top-1/2 z-10 inline-flex h-16 w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-[#0A08AB]/95 text-white shadow-xl transition hover:scale-105 disabled:opacity-50">
+          {playing ? <Pause className="h-6 w-6" /> : <Play className="h-6 w-6" />}
+        </button>
       </div>
 
       <audio

@@ -1,11 +1,13 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
+import type { Id } from "./_generated/dataModel";
 import { mutation, query, type QueryCtx } from "./_generated/server";
 
 const SLUG_MIN = 3;
 const SLUG_MAX = 32;
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const STORAGE_ID_PATTERN = /^.{32}$/;
 
 // 7-digit codes and framework routes are reserved so /[slug] never clashes.
 const RESERVED_SLUGS = new Set([
@@ -190,6 +192,28 @@ export const updateProfile = mutation({
   },
 });
 
+/** Save the broadcaster's station-wide listener announcement. */
+export const updateAnnouncement = mutation({
+  args: {
+    message: v.string(),
+    durationMode: v.union(v.literal("permanent"), v.literal("temporary")),
+    durationMs: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new ConvexError("Authentication required");
+    const station = await ctx.db.query("stations").withIndex("by_userId", q => q.eq("userId", userId)).first();
+    if (!station) throw new ConvexError("Claim your station link first");
+    await ctx.db.patch(station._id, {
+      announcement: args.message.trim() || undefined,
+      announcementDurationMode: args.durationMode,
+      announcementDurationMs: Math.min(86_400_000, Math.max(5_000, args.durationMs)),
+      updatedAt: Date.now(),
+    });
+    return station._id;
+  },
+});
+
 /**
  * Public listener view for /[slug]: live-first active broadcast (or active
  * scheduled premiere), plus the broadcaster's off-air playlist. Never exposes
@@ -249,6 +273,9 @@ export const getStationPage = query({
         slug: station.slug,
         displayName: station.displayName,
         bio: station.bio ?? null,
+        announcement: station.announcement ?? null,
+        announcementDurationMode: station.announcementDurationMode ?? "permanent",
+        announcementDurationMs: station.announcementDurationMs ?? 30_000,
       },
       broadcast: active
         ? await (async () => {
@@ -261,6 +288,14 @@ export const getStationPage = query({
                 : null;
             return {
               ...safe,
+              announcement: active.announcement || station.announcement || null,
+              announcementDurationMode: active.announcement
+                ? (active.announcementDurationMode ?? "permanent")
+                : (station.announcementDurationMode ?? "permanent"),
+              announcementDurationMs: active.announcement
+                ? (active.announcementDurationMs ?? 30_000)
+                : (station.announcementDurationMs ?? 30_000),
+              announcementScope: active.announcement ? "event" as const : "station" as const,
               startedAt:
                 active.startedAt ??
                 (active.status === "scheduled" ? active.scheduledFor : undefined),
@@ -271,6 +306,11 @@ export const getStationPage = query({
                 : null,
               premiereDownloadUrl,
               hasRecording: Boolean(recordingUrl || recordingStorageId),
+              thumbnailResolvedUrl: active.thumbnailUrl
+                ? STORAGE_ID_PATTERN.test(active.thumbnailUrl)
+                  ? await ctx.storage.getUrl(active.thumbnailUrl as Id<"_storage">)
+                  : active.thumbnailUrl
+                : null,
             };
           })()
         : null,

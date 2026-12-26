@@ -2,8 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Download, Pause, Play, Sparkles, Volume2, VolumeX } from "lucide-react";
-import { PRIMARY_BUTTON } from "@/lib/admin-constants";
+import { PLAYBACK_SPEEDS, PRIMARY_BUTTON } from "@/lib/admin-constants";
 import { formatClock } from "@/lib/listener-utils";
+import { SiteTip } from "@/components/SiteTips";
 
 type Props = {
   streamUrl: string;
@@ -23,6 +24,7 @@ export default function PremiereSyncPlayer({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [volume, setVolume] = useState(0.9);
+  const [speed, setSpeed] = useState<number>(1);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [ended, setEnded] = useState(false);
@@ -31,6 +33,10 @@ export default function PremiereSyncPlayer({
   useEffect(() => {
     if (audioRef.current) audioRef.current.volume = volume;
   }, [volume]);
+
+  useEffect(() => {
+    if (audioRef.current) audioRef.current.playbackRate = speed;
+  }, [speed]);
 
   const syncToLiveOffset = () => {
     const audio = audioRef.current;
@@ -158,6 +164,25 @@ export default function PremiereSyncPlayer({
             className="w-full accent-[#3B3BF5]"
           />
         </div>
+
+        <div data-tour="playback-speed" className="flex items-center gap-1 rounded-lg border border-[#2A302D] bg-[#0D0F0E] p-1">
+          {PLAYBACK_SPEEDS.map((value) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => setSpeed(value)}
+              className={`rounded-md px-2 py-1 font-mono text-[11px] font-semibold transition ${
+                speed === value
+                  ? "bg-[#0A08AB] text-white"
+                  : "text-[#9BA5A0] hover:text-white"
+              }`}
+              aria-pressed={speed === value}
+            >
+              {value}x
+            </button>
+          ))}
+        </div>
+        <SiteTip id="listener-speed">Speed controls work for Premieres and Off-Air music (disabled during live broadcasts).</SiteTip>
 
         {allowDownload && downloadUrl && (
           <a href={downloadUrl} download className={PRIMARY_BUTTON}>

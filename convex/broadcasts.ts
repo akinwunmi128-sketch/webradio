@@ -1,6 +1,7 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
+import { internal } from "./_generated/api";
 import {
   internalMutation,
   mutation,
@@ -82,6 +83,10 @@ export const create = mutation({
     allowDownload: v.optional(v.boolean()),
     isPrivate: v.optional(v.boolean()),
     stationId: v.optional(v.id("stations")),
+    announcement: v.optional(v.string()),
+    announcementScope: v.optional(v.union(v.literal("event"), v.literal("station"))),
+    announcementDurationMode: v.optional(v.union(v.literal("permanent"), v.literal("temporary"))),
+    announcementDurationMs: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const ownerId = await requireAuthUser(ctx);
@@ -108,6 +113,10 @@ export const create = mutation({
       quality: args.quality,
       fallbackUrl: args.fallbackUrl ?? "",
       thumbnailUrl: args.thumbnailUrl,
+      announcement: args.announcement?.trim() || undefined,
+      announcementScope: args.announcement?.trim() ? "event" : undefined,
+      announcementDurationMode: args.announcementDurationMode,
+      announcementDurationMs: args.announcementDurationMs,
       liveVisibility: isPrivate ? "private" : (args.liveVisibility ?? "public"),
       postStreamVisibility: isPrivate
         ? "private"
@@ -129,6 +138,14 @@ export const create = mutation({
       replayCount: 0,
       downloadCount: 0,
     });
+
+    if (args.broadcastMode === "premiere" && args.premiereStorageId) {
+      await ctx.scheduler.runAt(
+        Math.max(now, args.scheduledFor),
+        internal.broadcasts.startScheduledPremiere,
+        { broadcastId },
+      );
+    }
 
     return { broadcastId, code };
   },
@@ -152,6 +169,10 @@ type SettingsInput = {
   eqMid?: number;
   eqHigh?: number;
   playbackSpeed?: number;
+  announcement?: string;
+  announcementScope?: "event" | "station";
+  announcementDurationMode?: "permanent" | "temporary";
+  announcementDurationMs?: number;
 };
 
 function validateEq(value: number | undefined, label: string) {
@@ -203,6 +224,10 @@ async function applySettings(ctx: MutationCtx, args: SettingsInput) {
   if (args.eqMid !== undefined) patch.eqMid = args.eqMid;
   if (args.eqHigh !== undefined) patch.eqHigh = args.eqHigh;
   if (args.playbackSpeed !== undefined) patch.playbackSpeed = args.playbackSpeed;
+  if (args.announcement !== undefined) patch.announcement = args.announcement.trim() || undefined;
+  if (args.announcement !== undefined) patch.announcementScope = args.announcement.trim() ? "event" : undefined;
+  if (args.announcementDurationMode !== undefined) patch.announcementDurationMode = args.announcementDurationMode;
+  if (args.announcementDurationMs !== undefined) patch.announcementDurationMs = args.announcementDurationMs;
 
   await ctx.db.patch(broadcast._id, patch);
   return broadcast._id;
@@ -222,6 +247,7 @@ export const goLiveNow = mutation({
     broadcastMode: v.optional(modeValidator),
     allowDownload: v.optional(v.boolean()),
     isPrivate: v.optional(v.boolean()),
+    overrideActive: v.optional(v.boolean()),
     premiereStorageId: v.optional(v.id("_storage")),
     stationId: v.optional(v.id("stations")),
   },
@@ -240,6 +266,29 @@ export const goLiveNow = mutation({
         .query("stations")
         .withIndex("by_userId", (q) => q.eq("userId", ownerId))
         .first())?._id;
+
+    // Fetch owner's broadcasts once for override check and code reuse.
+    const existing = await ctx.db
+      .query("broadcasts")
+      .withIndex("by_ownerId", (q) => q.eq("ownerId", ownerId))
+      .order("desc")
+      .collect();
+
+    const activePremiere = existing.find(
+      (b) => b.status === "live" && b.broadcastMode === "premiere",
+    );
+    if (activePremiere && mode === "live") {
+      if (!args.overrideActive) {
+        throw new ConvexError(
+          "PREMIERE_ACTIVE: A premiere is currently playing. End it and go Live now?",
+        );
+      }
+      await ctx.db.patch(activePremiere._id, {
+        status: "ended",
+        endedAt: now,
+        expiresAt: now + REPLAY_WINDOW_MS,
+      });
+    }
 
     if (args.code) {
       const { broadcast } = await requireBroadcastOwner(ctx, args.code);
@@ -269,11 +318,6 @@ export const goLiveNow = mutation({
     }
 
     // Reuse the most recent non-expired off-air broadcast so its 7-digit code stays stable.
-    const existing = await ctx.db
-      .query("broadcasts")
-      .withIndex("by_ownerId", (q) => q.eq("ownerId", ownerId))
-      .order("desc")
-      .collect();
     const reusable = existing.find(
       (b) => b.status === "scheduled" || b.status === "ended",
     );
@@ -362,6 +406,10 @@ export const updateSettings = mutation({
     premiereStorageId: v.optional(v.id("_storage")),
     premiereDurationMs: v.optional(v.number()),
     stationId: v.optional(v.id("stations")),
+    announcement: v.optional(v.string()),
+    announcementScope: v.optional(v.union(v.literal("event"), v.literal("station"))),
+    announcementDurationMode: v.optional(v.union(v.literal("permanent"), v.literal("temporary"))),
+    announcementDurationMs: v.optional(v.number()),
   },
   handler: (ctx, args) => applySettings(ctx, args),
 });
@@ -411,19 +459,65 @@ export const getByCode = query({
     return await ctx.db
       .query("broadcasts")
       .withIndex("by_code", (q) => q.eq("code", args.code))
-      .first();
+      .first()
+      .then(async (broadcast) => {
+        if (!broadcast || broadcast.announcement) return broadcast;
+        const station = broadcast.stationId ? await ctx.db.get(broadcast.stationId) : null;
+        if (!station?.announcement) return broadcast;
+        return {
+          ...broadcast,
+          announcement: station.announcement,
+          announcementDurationMode: station.announcementDurationMode,
+          announcementDurationMs: station.announcementDurationMs,
+          announcementScope: "station" as const,
+        };
+      });
   },
 });
 
+async function promoteNextQueued(
+  ctx: MutationCtx,
+  stationId: Id<"stations"> | undefined,
+  ownerId: Id<"users"> | undefined,
+  now: number,
+) {
+  const candidates = stationId
+    ? await ctx.db
+        .query("broadcasts")
+        .withIndex("by_stationId_status", (q) =>
+          q.eq("stationId", stationId).eq("status", "queued"),
+        )
+        .collect()
+    : ownerId
+      ? (
+          await ctx.db
+            .query("broadcasts")
+            .withIndex("by_ownerId", (q) => q.eq("ownerId", ownerId))
+            .collect()
+        ).filter((b) => b.status === "queued")
+      : [];
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => a.scheduledFor - b.scheduledFor);
+  const next = candidates[0];
+  await ctx.db.patch(next._id, {
+    status: "live",
+    startedAt: now,
+  });
+  return next._id;
+}
+
 /**
- * Advance the broadcast lifecycle: scheduled -> live -> ended (-> expired).
- * Ending a broadcast sets endedAt and expiresAt = endedAt + 21 days.
+ * Advance the broadcast lifecycle: scheduled -> (queued ->) live -> ended (-> expired).
+ * Ending a broadcast sets endedAt, expiresAt = endedAt + 21 days, and auto-promotes
+ * the next queued premiere on that station if one is waiting.
  */
 export const updateStatus = mutation({
   args: {
     code: v.string(),
     status: v.union(
       v.literal("scheduled"),
+      v.literal("queued"),
       v.literal("live"),
       v.literal("ended"),
       v.literal("expired"),
@@ -438,7 +532,8 @@ export const updateStatus = mutation({
     if (current === next) return broadcast._id;
 
     const allowed: Record<string, string[]> = {
-      scheduled: ["live"],
+      scheduled: ["live", "queued"],
+      queued: ["live", "ended"],
       live: ["ended"],
       ended: ["expired"],
       expired: [],
@@ -459,6 +554,11 @@ export const updateStatus = mutation({
     }
 
     await ctx.db.patch(broadcast._id, patch);
+
+    if (current === "live" && next === "ended") {
+      await promoteNextQueued(ctx, broadcast.stationId, broadcast.ownerId, now);
+    }
+
     return broadcast._id;
   },
 });
@@ -584,30 +684,80 @@ export const expireOldBroadcasts = internalMutation({
   },
 });
 
-/** Minute cron: promote scheduled premieres whose start time has arrived to live. */
+/**
+ * Minute cron: promote scheduled premieres whose start time has arrived.
+ * If nothing is live on that station, start it immediately; otherwise mark it
+ * as "queued" (ordered by scheduledFor) so it never cuts off the active stream.
+ */
 export const startScheduledPremieres = internalMutation({
   args: {},
   handler: async (ctx) => {
     const now = Date.now();
-    const due = await ctx.db
+    const liveNow = await ctx.db
       .query("broadcasts")
-      .withIndex("by_status_expiresAt", (q) => q.eq("status", "scheduled"))
+      .withIndex("by_status_expiresAt", (q) => q.eq("status", "live"))
       .collect();
+    const activeKeys = new Set<string>(
+      liveNow
+        .map((b) => (b.stationId ?? b.ownerId ?? "") as string)
+        .filter(Boolean),
+    );
+
+    const due = (
+      await ctx.db
+        .query("broadcasts")
+        .withIndex("by_status_expiresAt", (q) => q.eq("status", "scheduled"))
+        .collect()
+    )
+      .filter(
+        (b) =>
+          b.broadcastMode === "premiere" &&
+          b.scheduledFor <= now &&
+          b.premiereStorageId,
+      )
+      .sort((a, b) => a.scheduledFor - b.scheduledFor);
+
     let started = 0;
+    let queued = 0;
     for (const broadcast of due) {
-      if (
-        broadcast.broadcastMode === "premiere" &&
-        broadcast.scheduledFor <= now &&
-        broadcast.premiereStorageId
-      ) {
+      const key = (broadcast.stationId ?? broadcast.ownerId ?? "") as string;
+      if (key && activeKeys.has(key)) {
+        await ctx.db.patch(broadcast._id, { status: "queued" });
+        queued++;
+      } else {
         await ctx.db.patch(broadcast._id, {
           status: "live",
-          startedAt: broadcast.scheduledFor,
+          startedAt: now,
         });
+        if (key) activeKeys.add(key);
         started++;
       }
     }
-    return started;
+    return { started, queued };
+  },
+});
+
+/** Precise scheduled start for an uploaded Premiere; the recurring cron remains a recovery path. */
+export const startScheduledPremiere = internalMutation({
+  args: { broadcastId: v.id("broadcasts") },
+  handler: async (ctx, { broadcastId }) => {
+    const broadcast = await ctx.db.get(broadcastId);
+    if (
+      !broadcast || broadcast.status !== "scheduled" ||
+      broadcast.broadcastMode !== "premiere" || !broadcast.premiereStorageId
+    ) return "skipped";
+    const now = Date.now();
+    const siblings = broadcast.stationId
+      ? await ctx.db.query("broadcasts").withIndex("by_stationId", q => q.eq("stationId", broadcast.stationId!)).collect()
+      : broadcast.ownerId
+        ? await ctx.db.query("broadcasts").withIndex("by_ownerId", q => q.eq("ownerId", broadcast.ownerId!)).collect()
+        : [];
+    if (siblings.some(b => b._id !== broadcast._id && b.status === "live")) {
+      await ctx.db.patch(broadcast._id, { status: "queued" });
+      return "queued";
+    }
+    await ctx.db.patch(broadcast._id, { status: "live", startedAt: now });
+    return "started";
   },
 });
 

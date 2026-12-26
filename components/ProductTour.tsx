@@ -36,6 +36,7 @@ export default function ProductTour({
   const [open, setOpen] = useState(false);
   const [index, setIndex] = useState(0);
   const [rect, setRect] = useState<Rect | null>(null);
+  const [targetState, setTargetState] = useState<"visible" | "unavailable" | "hidden">("visible");
 
   useEffect(() => {
     let seen = true;
@@ -76,15 +77,18 @@ export default function ProductTour({
     }
     const el = document.querySelector<HTMLElement>(`[data-tour="${step.target}"]`);
     if (!el) {
+      setTargetState("unavailable");
       setRect(null);
       return;
     }
     el.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
     const r = el.getBoundingClientRect();
     if (r.width === 0 && r.height === 0) {
+      setTargetState("hidden");
       setRect(null);
       return;
     }
+    setTargetState("visible");
     setRect({
       top: r.top - PADDING,
       left: r.left - PADDING,
@@ -216,6 +220,13 @@ export default function ProductTour({
             <p className="mt-2.5 text-sm leading-relaxed text-[var(--text-muted)]">
               {step.body}
             </p>
+            {targetState !== "visible" && (
+              <p className="mt-2 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-2)] px-2.5 py-2 text-xs text-[var(--text-muted)]">
+                {targetState === "hidden"
+                  ? "This control is hidden in the current mode. Switch modes to see it, or continue the guide."
+                  : "This section is not available on the current page. Continue the guide. "}
+              </p>
+            )}
 
             <div className="mt-4 flex items-center gap-1.5" aria-label="Tour progress">
               {steps.map((s, i) => (

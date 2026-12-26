@@ -96,6 +96,9 @@ type Params = {
   speed: number;
   loop: boolean;
   monitor: boolean;
+  noiseReduction: boolean;
+  compression: boolean;
+  limiting: boolean;
 };
 
 const AudioStudio = forwardRef<AudioStudioHandle, Props>(function AudioStudio(
@@ -130,6 +133,9 @@ const AudioStudio = forwardRef<AudioStudioHandle, Props>(function AudioStudio(
   const [eqHigh, setEqHigh] = useState(broadcast.eqHigh ?? 0);
   const [vu, setVu] = useState(0);
   const [monitor, setMonitor] = useState(false);
+  const [noiseReduction, setNoiseReduction] = useState(true);
+  const [compression, setCompression] = useState(true);
+  const [limiting, setLimiting] = useState(true);
   const [replayUpload, setReplayUpload] = useState<{
     status: "idle" | "uploading" | "ready" | "error";
     message: string;
@@ -139,6 +145,9 @@ const AudioStudio = forwardRef<AudioStudioHandle, Props>(function AudioStudio(
   const ctxRef = useRef<AudioContext | null>(null);
   const mixerRef = useRef<GainNode | null>(null);
   const micGainRef = useRef<GainNode | null>(null);
+  const highPassRef = useRef<BiquadFilterNode | null>(null);
+  const compressorRef = useRef<DynamicsCompressorNode | null>(null);
+  const limiterRef = useRef<DynamicsCompressorNode | null>(null);
   const fileGainRef = useRef<GainNode | null>(null);
   const lowRef = useRef<BiquadFilterNode | null>(null);
   const midRef = useRef<BiquadFilterNode | null>(null);
@@ -176,6 +185,9 @@ const AudioStudio = forwardRef<AudioStudioHandle, Props>(function AudioStudio(
     speed,
     loop,
     monitor,
+    noiseReduction,
+    compression,
+    limiting,
   });
 
   useEffect(() => {
@@ -192,8 +204,11 @@ const AudioStudio = forwardRef<AudioStudioHandle, Props>(function AudioStudio(
       speed,
       loop,
       monitor,
+      noiseReduction,
+      compression,
+      limiting,
     };
-  }, [broadcast, isLive, inputMode, micMuted, micGain, fileVolume, eqLow, eqMid, eqHigh, speed, loop, monitor]);
+  }, [broadcast, isLive, inputMode, micMuted, micGain, fileVolume, eqLow, eqMid, eqHigh, speed, loop, monitor, noiseReduction, compression, limiting]);
 
   const ensureGraph = useCallback((): AudioContext => {
     if (ctxRef.current) return ctxRef.current;
@@ -204,6 +219,21 @@ const AudioStudio = forwardRef<AudioStudioHandle, Props>(function AudioStudio(
     const mixer = ctx.createGain();
     const micGain = ctx.createGain();
     micGain.gain.value = p.micMuted ? 0 : p.micGain;
+    const highPass = ctx.createBiquadFilter();
+    highPass.type = "highpass";
+    highPass.frequency.value = p.noiseReduction ? 85 : 20;
+    const compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.value = p.compression ? -24 : 0;
+    compressor.knee.value = 18;
+    compressor.ratio.value = p.compression ? 4 : 1;
+    compressor.attack.value = 0.012;
+    compressor.release.value = 0.18;
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = p.limiting ? -3 : 0;
+    limiter.knee.value = 0;
+    limiter.ratio.value = p.limiting ? 20 : 1;
+    limiter.attack.value = 0.003;
+    limiter.release.value = 0.08;
     const fileGain = ctx.createGain();
     fileGain.gain.value = p.fileVolume;
 
@@ -231,6 +261,9 @@ const AudioStudio = forwardRef<AudioStudioHandle, Props>(function AudioStudio(
     const monitorGain = ctx.createGain();
     monitorGain.gain.value = p.monitor ? 1 : 0;
 
+    highPass.connect(compressor);
+    compressor.connect(limiter);
+    limiter.connect(micGain);
     micGain.connect(mixer);
     fileGain.connect(mixer);
     mixer.connect(low);
@@ -268,6 +301,9 @@ const AudioStudio = forwardRef<AudioStudioHandle, Props>(function AudioStudio(
     ctxRef.current = ctx;
     mixerRef.current = mixer;
     micGainRef.current = micGain;
+    highPassRef.current = highPass;
+    compressorRef.current = compressor;
+    limiterRef.current = limiter;
     fileGainRef.current = fileGain;
     lowRef.current = low;
     midRef.current = mid;
@@ -280,6 +316,20 @@ const AudioStudio = forwardRef<AudioStudioHandle, Props>(function AudioStudio(
 
     return ctx;
   }, []);
+
+  useEffect(() => {
+    const ctx = ctxRef.current;
+    if (!ctx) return;
+    if (highPassRef.current) highPassRef.current.frequency.setTargetAtTime(noiseReduction ? 85 : 20, ctx.currentTime, 0.03);
+    if (compressorRef.current) {
+      compressorRef.current.threshold.setTargetAtTime(compression ? -24 : 0, ctx.currentTime, 0.03);
+      compressorRef.current.ratio.setTargetAtTime(compression ? 4 : 1, ctx.currentTime, 0.03);
+    }
+    if (limiterRef.current) {
+      limiterRef.current.threshold.setTargetAtTime(limiting ? -3 : 0, ctx.currentTime, 0.01);
+      limiterRef.current.ratio.setTargetAtTime(limiting ? 20 : 1, ctx.currentTime, 0.01);
+    }
+  }, [noiseReduction, compression, limiting]);
 
   // Apply live parameter tweaks without rebuilding the graph.
   useEffect(() => {
@@ -444,7 +494,7 @@ const AudioStudio = forwardRef<AudioStudioHandle, Props>(function AudioStudio(
         micStreamRef.current?.getTracks().forEach((track) => track.stop());
 
         const source = ctx.createMediaStreamSource(stream);
-        source.connect(micGainRef.current!);
+        source.connect(highPassRef.current!);
         micStreamRef.current = stream;
         micSourceRef.current = source;
         setMicReady(true);
@@ -1021,20 +1071,22 @@ const AudioStudio = forwardRef<AudioStudioHandle, Props>(function AudioStudio(
               <Repeat className={`h-4 w-4 ${loop ? "text-[#6E6EFF]" : ""}`} />
               Loop {loop ? "On" : "Off"}
             </button>
-            <label className={LABEL_CLASS + " mb-0 ml-auto flex items-center gap-2"}>
-              Speed
-              <select
-                className="rounded-lg border border-[#2A302D] bg-[#121514] px-2 py-1.5 text-sm text-white outline-none focus:border-[#3B3BF5]"
-                value={speed}
-                onChange={(e) => handleSpeedChange(Number(e.target.value))}
-              >
-                {PLAYBACK_SPEEDS.map((s) => (
-                  <option key={s} value={s}>
-                    {s}x
-                  </option>
-                ))}
-              </select>
-            </label>
+            {!(isLive && (broadcast.broadcastMode ?? "live") === "live" && sourceMode === "mic") && (
+              <label data-tour="playback-speed" className={LABEL_CLASS + " mb-0 ml-auto flex items-center gap-2"}>
+                Speed
+                <select
+                  className="rounded-lg border border-[#2A302D] bg-[#121514] px-2 py-1.5 text-sm text-white outline-none focus:border-[#3B3BF5]"
+                  value={speed}
+                  onChange={(e) => handleSpeedChange(Number(e.target.value))}
+                >
+                  {PLAYBACK_SPEEDS.map((s) => (
+                    <option key={s} value={s}>
+                      {s}x
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           </div>
           <div className="mt-4">
             <div className="flex justify-between text-xs text-[#9BA5A0]">
@@ -1055,18 +1107,23 @@ const AudioStudio = forwardRef<AudioStudioHandle, Props>(function AudioStudio(
       </div>
 
       {/* Post-EQ VU meter */}
-      <div className="rounded-xl border border-[#242A27] bg-[#161A18] p-4">
+      <div data-tour="audio-processing" className="rounded-xl border border-[#242A27] bg-[#161A18] p-4">
         <div className="mb-2 flex items-center justify-between text-xs text-[#9BA5A0]">
           <span className="flex items-center gap-2 font-medium uppercase tracking-wider">
             <Volume2 className="h-4 w-4 text-[#5B5BFF]" /> Post-EQ Output Level
           </span>
-          <span className="font-mono text-white">{Math.round(vu)}%</span>
+          <span className="font-mono text-white">{(vu * 0.6 - 60).toFixed(1)} dB</span>
         </div>
-        <div className="h-3 w-full overflow-hidden rounded-full bg-[#0D0F0E]">
+        <div role="meter" aria-label="Live audio level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(vu)} className="h-4 w-full overflow-hidden rounded-full bg-[#0D0F0E]">
           <div
-            className="h-full rounded-full bg-gradient-to-r from-[#0A08AB] via-[#0000C4] to-[#6E6EFF] transition-[width] duration-75"
+            className="h-full rounded-full bg-gradient-to-r from-emerald-500 via-yellow-400 to-red-500 transition-[width] duration-75"
             style={{ width: `${vu}%` }}
           />
+        </div>
+        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-xs text-[#9BA5A0]">
+          <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={noiseReduction} onChange={e => setNoiseReduction(e.target.checked)} className="accent-[#3B3BF5]" /> High-pass noise reduction</label>
+          <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={compression} onChange={e => setCompression(e.target.checked)} className="accent-[#3B3BF5]" /> Compressor</label>
+          <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={limiting} onChange={e => setLimiting(e.target.checked)} className="accent-[#3B3BF5]" /> Limiter</label>
         </div>
         <label className="mt-3 flex items-center gap-2 text-xs text-[#9BA5A0]">
           <input
