@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Radio } from "lucide-react";
-import CodeEntryForm from "@/components/listener/CodeEntryForm";
+import HomeExperience from "@/components/listener/HomeExperience";
 
 export const metadata: Metadata = {
   title: "WebRadio — Live Audio & Replay",
@@ -54,7 +54,7 @@ export default function HomePage() {
             Ad-free live audio radio &amp; 3-week replay — no sign-in, no app install.
           </p>
 
-          <CodeEntryForm />
+          <HomeExperience />
         </div>
       </div>
 

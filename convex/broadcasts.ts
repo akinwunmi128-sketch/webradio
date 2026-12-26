@@ -1,6 +1,6 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import {
   internalMutation,
   mutation,
@@ -35,6 +35,7 @@ const qualityValidator = v.union(
   v.literal("standard"),
   v.literal("high"),
 );
+const modeValidator = v.union(v.literal("live"), v.literal("premiere"));
 
 async function requireAuthUser(ctx: QueryCtx | MutationCtx) {
   const userId = await getAuthUserId(ctx);
@@ -67,7 +68,7 @@ export const create = mutation({
     description: v.string(),
     scheduledFor: v.number(),
     quality: qualityValidator,
-    fallbackUrl: v.string(),
+    fallbackUrl: v.optional(v.string()),
     thumbnailUrl: v.optional(v.string()),
     liveVisibility: v.optional(visibilityValidator),
     postStreamVisibility: v.optional(visibilityValidator),
@@ -75,24 +76,42 @@ export const create = mutation({
     eqMid: v.optional(v.number()),
     eqHigh: v.optional(v.number()),
     playbackSpeed: v.optional(v.number()),
+    broadcastMode: v.optional(modeValidator),
+    premiereStorageId: v.optional(v.id("_storage")),
+    premiereDurationMs: v.optional(v.number()),
+    allowDownload: v.optional(v.boolean()),
+    isPrivate: v.optional(v.boolean()),
+    stationId: v.optional(v.id("stations")),
   },
   handler: async (ctx, args) => {
     const ownerId = await requireAuthUser(ctx);
     const now = Date.now();
     const code = await generateUniqueCode(ctx);
+    const isPrivate =
+      args.isPrivate ??
+      (args.liveVisibility === "private" ||
+        args.postStreamVisibility === "private");
 
     const broadcastId = await ctx.db.insert("broadcasts", {
       ownerId,
+      stationId: args.stationId,
       code,
       title: args.title,
       description: args.description,
       scheduledFor: args.scheduledFor,
       status: "scheduled",
+      broadcastMode: args.broadcastMode ?? "live",
+      isPrivate,
+      allowDownload: args.allowDownload ?? false,
+      premiereStorageId: args.premiereStorageId,
+      premiereDurationMs: args.premiereDurationMs,
       quality: args.quality,
-      fallbackUrl: args.fallbackUrl,
+      fallbackUrl: args.fallbackUrl ?? "",
       thumbnailUrl: args.thumbnailUrl,
-      liveVisibility: args.liveVisibility ?? "public",
-      postStreamVisibility: args.postStreamVisibility ?? "public",
+      liveVisibility: isPrivate ? "private" : (args.liveVisibility ?? "public"),
+      postStreamVisibility: isPrivate
+        ? "private"
+        : (args.postStreamVisibility ?? "public"),
       eqLow: args.eqLow ?? 0,
       eqMid: args.eqMid ?? 0,
       eqHigh: args.eqHigh ?? 0,
@@ -122,6 +141,12 @@ type SettingsInput = {
   thumbnailUrl?: string;
   liveVisibility?: "public" | "private";
   postStreamVisibility?: "public" | "private";
+  isPrivate?: boolean;
+  broadcastMode?: "live" | "premiere";
+  allowDownload?: boolean;
+  premiereStorageId?: Id<"_storage">;
+  premiereDurationMs?: number;
+  stationId?: Id<"stations">;
   quality?: "low" | "standard" | "high";
   eqLow?: number;
   eqMid?: number;
@@ -158,6 +183,21 @@ async function applySettings(ctx: MutationCtx, args: SettingsInput) {
   if (args.postStreamVisibility !== undefined) {
     patch.postStreamVisibility = args.postStreamVisibility;
   }
+  if (args.isPrivate !== undefined) {
+    patch.isPrivate = args.isPrivate;
+    const visibility = args.isPrivate ? "private" : "public";
+    patch.liveVisibility = visibility;
+    patch.postStreamVisibility = visibility;
+  }
+  if (args.broadcastMode !== undefined) patch.broadcastMode = args.broadcastMode;
+  if (args.allowDownload !== undefined) patch.allowDownload = args.allowDownload;
+  if (args.premiereStorageId !== undefined) {
+    patch.premiereStorageId = args.premiereStorageId;
+  }
+  if (args.premiereDurationMs !== undefined) {
+    patch.premiereDurationMs = args.premiereDurationMs;
+  }
+  if (args.stationId !== undefined) patch.stationId = args.stationId;
   if (args.quality !== undefined) patch.quality = args.quality;
   if (args.eqLow !== undefined) patch.eqLow = args.eqLow;
   if (args.eqMid !== undefined) patch.eqMid = args.eqMid;
@@ -179,12 +219,27 @@ export const goLiveNow = mutation({
     description: v.optional(v.string()),
     code: v.optional(v.string()),
     quality: v.optional(qualityValidator),
+    broadcastMode: v.optional(modeValidator),
+    allowDownload: v.optional(v.boolean()),
+    isPrivate: v.optional(v.boolean()),
+    premiereStorageId: v.optional(v.id("_storage")),
+    stationId: v.optional(v.id("stations")),
   },
   handler: async (ctx, args) => {
     const ownerId = await requireAuthUser(ctx);
     const now = Date.now();
     const title = args.title?.trim() || "Live Broadcast";
     const description = args.description?.trim() || "";
+    const mode = args.broadcastMode ?? "live";
+    const allowDownload = args.allowDownload ?? false;
+    const isPrivate = args.isPrivate ?? false;
+    const visibility = isPrivate ? "private" : "public";
+    const stationId =
+      args.stationId ??
+      (await ctx.db
+        .query("stations")
+        .withIndex("by_userId", (q) => q.eq("userId", ownerId))
+        .first())?._id;
 
     if (args.code) {
       const { broadcast } = await requireBroadcastOwner(ctx, args.code);
@@ -196,10 +251,17 @@ export const goLiveNow = mutation({
       }
       await ctx.db.patch(broadcast._id, {
         status: "live",
-        startedAt: broadcast.startedAt ?? now,
+        startedAt: now,
         scheduledFor: Math.min(broadcast.scheduledFor, now),
         endedAt: undefined,
         expiresAt: undefined,
+        broadcastMode: mode,
+        allowDownload,
+        isPrivate,
+        liveVisibility: visibility,
+        postStreamVisibility: visibility,
+        stationId: stationId ?? broadcast.stationId,
+        ...(args.premiereStorageId ? { premiereStorageId: args.premiereStorageId } : {}),
         ...(args.title?.trim() ? { title } : {}),
         ...(args.description?.trim() ? { description } : {}),
       });
@@ -223,6 +285,13 @@ export const goLiveNow = mutation({
         scheduledFor: Math.min(reusable.scheduledFor, now),
         endedAt: undefined,
         expiresAt: undefined,
+        broadcastMode: mode,
+        allowDownload,
+        isPrivate,
+        liveVisibility: visibility,
+        postStreamVisibility: visibility,
+        stationId: stationId ?? reusable.stationId,
+        ...(args.premiereStorageId ? { premiereStorageId: args.premiereStorageId } : {}),
         ...(args.title?.trim() || reusable.title === "Live Broadcast"
           ? { title }
           : {}),
@@ -236,16 +305,21 @@ export const goLiveNow = mutation({
     const quality = args.quality ?? "standard";
     const broadcastId = await ctx.db.insert("broadcasts", {
       ownerId,
+      stationId,
       code,
       title,
       description,
       scheduledFor: now,
       status: "live",
       startedAt: now,
+      broadcastMode: mode,
+      isPrivate,
+      allowDownload,
+      premiereStorageId: args.premiereStorageId,
       quality,
-      fallbackUrl: "/fallback.mp3",
-      liveVisibility: "public",
-      postStreamVisibility: "public",
+      fallbackUrl: "",
+      liveVisibility: visibility,
+      postStreamVisibility: visibility,
       eqLow: 0,
       eqMid: 0,
       eqHigh: 0,
@@ -282,6 +356,12 @@ export const updateSettings = mutation({
     eqMid: v.optional(v.number()),
     eqHigh: v.optional(v.number()),
     playbackSpeed: v.optional(v.number()),
+    broadcastMode: v.optional(modeValidator),
+    allowDownload: v.optional(v.boolean()),
+    isPrivate: v.optional(v.boolean()),
+    premiereStorageId: v.optional(v.id("_storage")),
+    premiereDurationMs: v.optional(v.number()),
+    stationId: v.optional(v.id("stations")),
   },
   handler: (ctx, args) => applySettings(ctx, args),
 });
@@ -429,6 +509,13 @@ export const remove = mutation({
         // Ignore missing storage file during cleanup.
       }
     }
+    if (broadcast.premiereStorageId) {
+      try {
+        await ctx.storage.delete(broadcast.premiereStorageId);
+      } catch {
+        // Ignore missing premiere file during cleanup.
+      }
+    }
     for (const track of broadcast.fallbackPlaylist ?? []) {
       try {
         await ctx.storage.delete(track.storageId);
@@ -478,13 +565,100 @@ export const expireOldBroadcasts = internalMutation({
           // Storage file may already be gone; still expire the broadcast.
         }
       }
+      if (broadcast.premiereStorageId) {
+        try {
+          await ctx.storage.delete(broadcast.premiereStorageId);
+        } catch {
+          // Storage file may already be gone; still expire the broadcast.
+        }
+      }
       await ctx.db.patch(broadcast._id, {
         status: "expired",
         recordingUrl: undefined,
         recordingStorageId: undefined,
+        premiereStorageId: undefined,
       });
     }
 
     return expired.length;
+  },
+});
+
+/** Minute cron: promote scheduled premieres whose start time has arrived to live. */
+export const startScheduledPremieres = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const now = Date.now();
+    const due = await ctx.db
+      .query("broadcasts")
+      .withIndex("by_status_expiresAt", (q) => q.eq("status", "scheduled"))
+      .collect();
+    let started = 0;
+    for (const broadcast of due) {
+      if (
+        broadcast.broadcastMode === "premiere" &&
+        broadcast.scheduledFor <= now &&
+        broadcast.premiereStorageId
+      ) {
+        await ctx.db.patch(broadcast._id, {
+          status: "live",
+          startedAt: broadcast.scheduledFor,
+        });
+        started++;
+      }
+    }
+    return started;
+  },
+});
+
+/**
+ * Public home experience: whatever public live event or premiere is active right
+ * now (never a list of upcoming scheduled streams), plus claimed stations.
+ */
+export const getHomeExperience = query({
+  args: {},
+  handler: async (ctx) => {
+    const active = (await ctx.db
+      .query("broadcasts")
+      .withIndex("by_status_expiresAt", (q) => q.eq("status", "live"))
+      .collect())
+      .filter((b) => b.isPrivate !== true && b.liveVisibility !== "private")
+      .sort((a, b) => (b.startedAt ?? b.createdAt) - (a.startedAt ?? a.createdAt))[0];
+
+    const stations = await ctx.db.query("stations").collect();
+    const liveOwnerIds = new Set(
+      (await ctx.db
+        .query("broadcasts")
+        .withIndex("by_status_expiresAt", (q) => q.eq("status", "live"))
+        .collect())
+        .filter((b) => b.isPrivate !== true && b.liveVisibility !== "private")
+        .map((b) => b.ownerId),
+    );
+
+    return {
+      featured: active
+        ? {
+            code: active.code,
+            title: active.title,
+            description: active.description,
+            broadcastMode: active.broadcastMode ?? "live",
+            startedAt: active.startedAt ?? null,
+            allowDownload: active.allowDownload === true,
+          }
+        : null,
+      stations: stations
+        .sort((a, b) => {
+          const aLive = liveOwnerIds.has(a.userId) ? 1 : 0;
+          const bLive = liveOwnerIds.has(b.userId) ? 1 : 0;
+          return bLive - aLive || a.displayName.localeCompare(b.displayName);
+        })
+        .slice(0, 24)
+        .map((s) => ({
+          slug: s.slug,
+          displayName: s.displayName,
+          bio: s.bio ?? null,
+          isLive: liveOwnerIds.has(s.userId),
+        })),
+    };
   },
 });

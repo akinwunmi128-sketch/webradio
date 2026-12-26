@@ -23,6 +23,7 @@ type Props = {
   broadcastId: Id<"broadcasts">;
   recordingUrl?: string;
   expiresAt?: number;
+  allowDownload?: boolean;
   onCurrentTimeChange?: (seconds: number) => void;
 };
 
@@ -30,6 +31,7 @@ export default function ReplayAudioPlayer({
   broadcastId,
   recordingUrl,
   expiresAt,
+  allowDownload = false,
   onCurrentTimeChange,
 }: Props) {
   const incrementReplayCount = useMutation(api.analytics.incrementReplayCount);
@@ -103,7 +105,10 @@ export default function ReplayAudioPlayer({
   };
 
   return (
-    <section className="rounded-2xl border border-[#242A27] bg-[#121514] p-5 sm:p-6">
+    <section
+      onContextMenu={!allowDownload ? (e) => e.preventDefault() : undefined}
+      className="select-none rounded-2xl border border-[#242A27] bg-[#121514] p-5 sm:p-6"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#7F8B86]">
@@ -121,6 +126,8 @@ export default function ReplayAudioPlayer({
         ref={audioRef}
         src={recordingUrl}
         preload="metadata"
+        controlsList={allowDownload ? undefined : "nodownload noplaybackrate"}
+        onContextMenu={!allowDownload ? (e) => e.preventDefault() : undefined}
         onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
         onTimeUpdate={(e) => {
           const next = e.currentTarget.currentTime;
@@ -218,14 +225,16 @@ export default function ReplayAudioPlayer({
             />
           </div>
         </div>
-        <a
-          href={recordingUrl}
-          download
-          onClick={(event) => void handleDownload(event)}
-          className={PRIMARY_BUTTON}
-        >
-          <Download className="h-4 w-4" /> Download Audio
-        </a>
+        {allowDownload && (
+          <a
+            href={recordingUrl}
+            download
+            onClick={(event) => void handleDownload(event)}
+            className={PRIMARY_BUTTON}
+          >
+            <Download className="h-4 w-4" /> Download Audio
+          </a>
+        )}
       </div>
     </section>
   );

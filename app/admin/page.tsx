@@ -9,16 +9,21 @@ import {
   Download,
   Eye,
   EyeOff,
+  Globe,
   Heart,
   Image as ImageIcon,
+  Link2,
   Loader2,
+  Lock,
   LogOut,
   MessageSquare,
+  Mic,
   Plus,
   Power,
   Radio,
   Settings2,
   Share2,
+  Sparkles,
   Upload,
   Users,
 } from "lucide-react";
@@ -56,19 +61,24 @@ type AnalyticsData = {
 
 const STUDIO_TOUR_STEPS: TourStep[] = [
   {
+    target: "station-link",
+    title: "Permanent Broadcaster Link",
+    body: "Claim your custom /your-name link once and share it anywhere. Public Live streams and Premieres appear there automatically; private sessions use 7-digit codes.",
+  },
+  {
     target: "go-live-now",
-    title: "Go Live Now — instant broadcast",
-    body: "Skip scheduling entirely. Enter an optional title and tap Go Live Now to start streaming immediately with your 7-digit listener code.",
+    title: "Live vs. Premiere — Go Live Now",
+    body: "Switch between LIVE (real-time mic/deck) and PREMIERE (pre-recorded debut), toggle listener downloads, and tap Go Live Now.",
   },
   {
     target: "schedule-broadcast",
-    title: "Schedule a broadcast",
-    body: "Plan ahead: set a title, date, thumbnail, privacy, and quality to generate a permanent shareable 7-digit code.",
+    title: "Schedule a Live or Premiere",
+    body: "Plan ahead: choose Live or Premiere, pre-upload a Premiere audio file, set privacy (public station vs. private 7-digit code), and control downloads.",
   },
   {
     target: "off-air-playlist",
     title: "Off-Air Radio Playlist",
-    body: "Upload and order tracks that loop automatically for listeners whenever you are off-air, keeping your station alive 24/7.",
+    body: "Upload and order tracks that loop automatically on your station link whenever you are off-air.",
   },
   {
     target: "eq-controls",
@@ -77,8 +87,8 @@ const STUDIO_TOUR_STEPS: TourStep[] = [
   },
   {
     target: "share-link",
-    title: "Listener Share Link",
-    body: "Copy your /[code] link and share it — listeners tune in with zero login required.",
+    title: "Session & Station Share Link",
+    body: "Copy your permanent station link for public streams or the /[code] link for private sessions — listeners tune in with zero login.",
   },
   {
     target: "moderation",
@@ -94,6 +104,7 @@ type SaveSettingsArgs = {
   thumbnailUrl?: string;
   liveVisibility: Visibility;
   postStreamVisibility: Visibility;
+  allowDownload?: boolean;
 };
 
 export default function AdminPage() {
@@ -190,6 +201,7 @@ function GoogleSignInCard() {
 function AdminStudio() {
   const { signOut } = useAuthActions();
   const viewer = useQuery(api.users.viewer);
+  const myStation = useQuery(api.stations.getMyStation);
   const broadcasts = useQuery(api.broadcasts.list);
   const updateSettings = useMutation(api.broadcasts.updateSettings);
   const updateVisibility = useMutation(api.broadcasts.updateVisibility);
@@ -202,6 +214,8 @@ function AdminStudio() {
   const [notice, setNotice] = useState<{ text: string; kind: NoticeKind } | null>(null);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [instantTitle, setInstantTitle] = useState("");
+  const [instantMode, setInstantMode] = useState<"live" | "premiere">("live");
+  const [instantAllowDownload, setInstantAllowDownload] = useState(false);
   const [goingLive, setGoingLive] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const studioRef = useRef<AudioStudioHandle | null>(null);
@@ -243,14 +257,19 @@ function AdminStudio() {
     try {
       const result = await goLiveNow({
         title: instantTitle.trim() || undefined,
+        broadcastMode: instantMode,
+        allowDownload: instantAllowDownload,
+        stationId: myStation?._id,
       });
       setSelectedCode(result.code);
       pendingLiveCodeRef.current = result.code;
       setInstantTitle("");
       showNotice(
-        result.created
-          ? `Live now — your station code is /${result.code}`
-          : `Live now on /${result.code}`,
+        myStation
+          ? `${instantMode === "premiere" ? "Premiere" : "Live"} started on /${myStation.slug} (code /${result.code})`
+          : result.created
+            ? `Live now — your station code is /${result.code}`
+            : `Live now on /${result.code}`,
         "success",
       );
     } catch (error) {
@@ -385,19 +404,32 @@ function AdminStudio() {
           </div>
         )}
 
+        <StationLinkCard
+          station={myStation}
+          defaultDisplayName={viewer?.name || viewer?.email?.split("@")[0] || "My Station"}
+          onNotice={showNotice}
+        />
+
         <section
           data-tour="go-live-now"
           className="overflow-hidden rounded-2xl border border-[#242A27] bg-[#121514]"
         >
           <div className="h-1 w-full bg-gradient-to-r from-[#0A08AB] via-[#0000C4] to-[#5B5BFF]" />
-          <div className="flex flex-col gap-4 p-5 sm:p-6 lg:flex-row lg:items-center lg:justify-between">
-            <div className="space-y-1.5">
+          <div className="flex flex-col gap-5 p-5 sm:p-6 lg:flex-row lg:items-center lg:justify-between">
+            <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-2">
                 {selected?.status === "live" ? (
-                  <span className="inline-flex items-center gap-2 rounded-full border border-red-500/40 bg-red-500/15 px-3 py-1 text-xs font-bold uppercase tracking-wider text-red-300">
-                    <span className="h-2 w-2 animate-pulse rounded-full bg-red-400" />
-                    Live Now
-                  </span>
+                  selected.broadcastMode === "premiere" ? (
+                    <span className="inline-flex items-center gap-2 rounded-full border border-[#3B3BF5] bg-[#0A08AB] px-3 py-1 text-xs font-bold uppercase tracking-wider text-white">
+                      <Sparkles className="h-3.5 w-3.5" />
+                      PREMIERE
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-2 rounded-full border border-red-500/40 bg-red-500/15 px-3 py-1 text-xs font-bold uppercase tracking-wider text-red-300">
+                      <span className="h-2 w-2 animate-pulse rounded-full bg-red-400" />
+                      LIVE
+                    </span>
+                  )
                 ) : (
                   <span className="inline-flex items-center gap-2 rounded-full border border-[#0A08AB] bg-[#0A08AB]/25 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-[#B8B8FF]">
                     <Radio className="h-3.5 w-3.5" /> Instant Broadcast
@@ -416,12 +448,14 @@ function AdminStudio() {
               </h2>
               <p className="text-sm text-[var(--text-muted)]">
                 {selected?.status === "live"
-                  ? `Listeners on /${selected.code} are tuned into your live stream right now.`
-                  : "Start streaming immediately with a 7-digit listener code. Listeners switch to your live audio automatically."}
+                  ? myStation && selected.isPrivate !== true && selected.liveVisibility === "public"
+                    ? `Listeners on /${myStation.slug} and /${selected.code} are tuned in right now.`
+                    : `Listeners on /${selected.code} are tuned into your live stream right now.`
+                  : "Choose Live or Premiere and start immediately. Public streams appear on your permanent link automatically."}
               </p>
             </div>
 
-            <div className="flex w-full flex-col gap-3 sm:flex-row sm:items-end lg:w-auto">
+            <div className="flex w-full flex-col gap-3 lg:w-auto">
               {selected?.status === "live" ? (
                 <button
                   type="button"
@@ -432,34 +466,88 @@ function AdminStudio() {
                 </button>
               ) : (
                 <>
-                  <div className="min-w-0 flex-1 sm:w-56 sm:flex-none">
-                    <label className={LABEL_CLASS} htmlFor="instant-title">
-                      Title (optional)
-                    </label>
-                    <input
-                      id="instant-title"
-                      className={INPUT_CLASS}
-                      value={instantTitle}
-                      onChange={(e) => setInstantTitle(e.target.value)}
-                      placeholder="Live Broadcast"
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") void handleGoLiveNow();
-                      }}
-                    />
+                  <div className="flex flex-wrap items-end gap-3">
+                    <div>
+                      <span className={LABEL_CLASS}>Broadcast Mode</span>
+                      <div className="inline-flex rounded-lg border border-[#2A302D] bg-[#0D0F0E] p-1">
+                        <button
+                          type="button"
+                          onClick={() => setInstantMode("live")}
+                          className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-bold uppercase tracking-wider transition ${
+                            instantMode === "live"
+                              ? "bg-red-600/20 text-red-300 ring-1 ring-red-500/50"
+                              : "text-[#9BA5A0] hover:text-white"
+                          }`}
+                        >
+                          <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" />
+                          <Mic className="h-3.5 w-3.5" />
+                          LIVE
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setInstantMode("premiere")}
+                          className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-bold uppercase tracking-wider transition ${
+                            instantMode === "premiere"
+                              ? "bg-[#0A08AB] text-white ring-1 ring-[#5B5BFF]/60"
+                              : "text-[#9BA5A0] hover:text-white"
+                          }`}
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          PREMIERE
+                        </button>
+                      </div>
+                    </div>
+                    <div className="min-w-0 flex-1 sm:w-52 sm:flex-none">
+                      <label className={LABEL_CLASS} htmlFor="instant-title">
+                        Title (optional)
+                      </label>
+                      <input
+                        id="instant-title"
+                        className={INPUT_CLASS}
+                        value={instantTitle}
+                        onChange={(e) => setInstantTitle(e.target.value)}
+                        placeholder={instantMode === "premiere" ? "Premiere Debut" : "Live Broadcast"}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") void handleGoLiveNow();
+                        }}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleGoLiveNow()}
+                      disabled={goingLive}
+                      className={PRIMARY_BUTTON + " shrink-0 px-5 py-3 text-base"}
+                    >
+                      {goingLive ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : instantMode === "premiere" ? (
+                        <Sparkles className="h-4 w-4" />
+                      ) : (
+                        <Radio className="h-4 w-4" />
+                      )}
+                      {goingLive
+                        ? "Starting…"
+                        : instantMode === "premiere"
+                          ? "Start Premiere"
+                          : "Go Live Now"}
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleGoLiveNow()}
-                    disabled={goingLive}
-                    className={PRIMARY_BUTTON + " shrink-0 px-5 py-3 text-base"}
-                  >
-                    {goingLive ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Radio className="h-4 w-4" />
-                    )}
-                    {goingLive ? "Starting…" : "Go Live Now"}
-                  </button>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#8D9893]">
+                    <span>
+                      {instantMode === "live"
+                        ? "Streaming in real time from your mic/deck."
+                        : "Playing a pre-recorded track or scheduled debut for listeners together."}
+                    </span>
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[#B6C0BC]">
+                      <input
+                        type="checkbox"
+                        checked={instantAllowDownload}
+                        onChange={(e) => setInstantAllowDownload(e.target.checked)}
+                        className="accent-[#3B3BF5]"
+                      />
+                      Allow listener downloads
+                    </label>
+                  </div>
                 </>
               )}
             </div>
@@ -470,12 +558,14 @@ function AdminStudio() {
           {/* Left column: create form + broadcasts list */}
           <div className="space-y-6">
             <CreateBroadcastForm
+              stationId={myStation?._id}
               onCreate={async (result) => {
                 setSelectedCode(result.code);
                 showNotice(`Broadcast ${result.code} created`, "success");
               }}
               onNotice={showNotice}
               uploadThumbnail={uploadThumbnail}
+              uploadAudio={uploadThumbnail}
             />
 
             <section className="rounded-2xl border border-[#242A27] bg-[#121514] p-5">
@@ -751,13 +841,17 @@ function AnalyticsStrip({
 }
 
 function CreateBroadcastForm({
+  stationId,
   onCreate,
   onNotice,
   uploadThumbnail,
+  uploadAudio,
 }: {
+  stationId?: Doc<"stations">["_id"];
   onCreate: (result: { broadcastId: string; code: string }) => void;
   onNotice: (message: string, kind?: NoticeKind) => void;
   uploadThumbnail: (file: File) => Promise<string>;
+  uploadAudio: (file: File) => Promise<string>;
 }) {
   const createBroadcast = useMutation(api.broadcasts.create);
   const [title, setTitle] = useState("");
@@ -765,6 +859,10 @@ function CreateBroadcastForm({
   const [scheduledLocal, setScheduledLocal] = useState(() =>
     toDatetimeLocalValue(Date.now() + 60 * 60 * 1000),
   );
+  const [broadcastMode, setBroadcastMode] = useState<"live" | "premiere">("live");
+  const [premiereFile, setPremiereFile] = useState<File | null>(null);
+  const [isPrivate, setIsPrivate] = useState(false);
+  const [allowDownload, setAllowDownload] = useState(false);
   const [thumbnailUrl, setThumbnailUrl] = useState("");
   const [thumbnailFile, setThumbnailFile] = useState<File | null>(null);
   const filePreview = useMemo(
@@ -795,20 +893,30 @@ function CreateBroadcastForm({
     setCreating(true);
     try {
       const storedUrl = thumbnailFile ? await uploadThumbnail(thumbnailFile) : undefined;
+      const premiereStorageId =
+        broadcastMode === "premiere" && premiereFile
+          ? ((await uploadAudio(premiereFile)) as Doc<"broadcasts">["premiereStorageId"])
+          : undefined;
       const result = await createBroadcast({
         title: title.trim(),
         description: description.trim(),
         scheduledFor,
         quality,
-        fallbackUrl: "/fallback.mp3",
+        fallbackUrl: "",
         thumbnailUrl: storedUrl || thumbnailUrl.trim() || undefined,
-        liveVisibility,
-        postStreamVisibility,
+        liveVisibility: isPrivate ? "private" : liveVisibility,
+        postStreamVisibility: isPrivate ? "private" : postStreamVisibility,
+        broadcastMode,
+        premiereStorageId,
+        isPrivate,
+        allowDownload,
+        stationId,
       });
       setTitle("");
       setDescription("");
       setThumbnailUrl("");
       setThumbnailFile(null);
+      setPremiereFile(null);
       onCreate(result);
     } catch (error) {
       onNotice((error as Error).message, "error");
@@ -827,6 +935,59 @@ function CreateBroadcastForm({
         <h2 className="text-lg font-semibold">Create / Schedule</h2>
       </div>
       <form onSubmit={handleSubmit} className="space-y-4">
+        <div>
+          <span className={LABEL_CLASS}>Mode</span>
+          <div className="grid grid-cols-2 gap-1 rounded-lg border border-[#2A302D] bg-[#0D0F0E] p-1">
+            <button
+              type="button"
+              onClick={() => setBroadcastMode("live")}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-semibold transition ${
+                broadcastMode === "live"
+                  ? "bg-red-600/25 text-red-300"
+                  : "text-[#9BA5A0] hover:text-white"
+              }`}
+            >
+              <Radio className="h-3.5 w-3.5" /> Live
+            </button>
+            <button
+              type="button"
+              onClick={() => setBroadcastMode("premiere")}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-semibold transition ${
+                broadcastMode === "premiere"
+                  ? "bg-[#0A08AB] text-white"
+                  : "text-[#9BA5A0] hover:text-white"
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5" /> Premiere
+            </button>
+          </div>
+          <p className="mt-1 text-[11px] text-[#7F8B86]">
+            {broadcastMode === "live"
+              ? "Streaming in real time from your mic/deck."
+              : "Playing a pre-recorded track or scheduled debut for listeners together."}
+          </p>
+        </div>
+
+        {broadcastMode === "premiere" && (
+          <div>
+            <span className={LABEL_CLASS}>Pre-Upload Premiere Audio (auto-plays at start time)</span>
+            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-[#333B37] bg-[#0D0F0E] px-3 py-2.5 text-xs text-[#B6C0BC] transition hover:border-[#3B3BF5] hover:text-white">
+              <Upload className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">
+                {premiereFile ? premiereFile.name : "Upload .mp3, .wav, .m4a, .ogg, .aac"}
+              </span>
+              <input
+                type="file"
+                accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac"
+                className="hidden"
+                onChange={(e) => {
+                  setPremiereFile(e.target.files?.[0] ?? null);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+          </div>
+        )}
         <div>
           <label className={LABEL_CLASS} htmlFor="create-title">
             Title
@@ -909,6 +1070,29 @@ function CreateBroadcastForm({
               </option>
             ))}
           </select>
+        </div>
+
+        <div className="space-y-2 rounded-lg border border-[#242A27] bg-[#0D0F0E] p-3 text-xs text-[#B6C0BC]">
+          <label className="flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              checked={isPrivate}
+              onChange={(e) => setIsPrivate(e.target.checked)}
+              className="accent-[#3B3BF5]"
+            />
+            <Lock className="h-3.5 w-3.5 text-[#7F8B86]" />
+            Private session (require 7-digit access code)
+          </label>
+          <label className="flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              checked={allowDownload}
+              onChange={(e) => setAllowDownload(e.target.checked)}
+              className="accent-[#3B3BF5]"
+            />
+            <Download className="h-3.5 w-3.5 text-[#7F8B86]" />
+            Allow listener audio downloads
+          </label>
         </div>
 
         <button type="submit" disabled={creating} className={PRIMARY_BUTTON + " w-full"}>
@@ -1042,6 +1226,7 @@ function SettingsEditor({
       if (filePreview) URL.revokeObjectURL(filePreview);
     };
   }, [filePreview]);
+  const [allowDownload, setAllowDownload] = useState(broadcast.allowDownload === true);
   const [saving, setSaving] = useState(false);
 
   const handleSave = async (e: FormEvent) => {
@@ -1056,6 +1241,7 @@ function SettingsEditor({
         thumbnailUrl: storedUrl || thumbnailUrl.trim() || undefined,
         liveVisibility: broadcast.liveVisibility,
         postStreamVisibility: broadcast.postStreamVisibility,
+        allowDownload,
       });
       onNotice("Broadcast settings saved", "success");
       setExpanded(false);
@@ -1137,11 +1323,165 @@ function SettingsEditor({
               privateLabel="Private"
             />
           </div>
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-[#B6C0BC]">
+            <input
+              type="checkbox"
+              checked={allowDownload}
+              onChange={(e) => setAllowDownload(e.target.checked)}
+              className="accent-[#3B3BF5]"
+            />
+            <Download className="h-3.5 w-3.5 text-[#7F8B86]" />
+            Allow listener audio downloads (off by default)
+          </label>
           <button type="submit" disabled={saving} className={PRIMARY_BUTTON}>
             {saving ? "Saving…" : "Save Settings"}
           </button>
         </form>
       )}
+    </section>
+  );
+}
+
+function StationLinkCard({
+  station,
+  defaultDisplayName,
+  onNotice,
+}: {
+  station: Doc<"stations"> | null | undefined;
+  defaultDisplayName: string;
+  onNotice: (message: string, kind?: NoticeKind) => void;
+}) {
+  const claimStation = useMutation(api.stations.claimStation);
+  const [slugInput, setSlugInput] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const effectiveSlug = (slugInput || station?.slug || "").trim().toLowerCase();
+  const effectiveName = displayName || station?.displayName || defaultDisplayName;
+
+  const availability = useQuery(
+    api.stations.checkSlugAvailability,
+    effectiveSlug.length >= 3 ? { slug: effectiveSlug } : "skip",
+  );
+
+  const handleSave = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!effectiveSlug) {
+      onNotice("Enter a custom station slug (3–32 characters)", "error");
+      return;
+    }
+    setSaving(true);
+    try {
+      await claimStation({
+        slug: effectiveSlug,
+        displayName: effectiveName.trim() || undefined,
+      });
+      setSlugInput("");
+      setDisplayName("");
+      onNotice(`Permanent station link saved: /${effectiveSlug}`, "success");
+    } catch (error) {
+      onNotice((error as Error).message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const copyStationUrl = async () => {
+    if (!station?.slug) return;
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}/${station.slug}`);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+      onNotice(`Station link /${station.slug} copied`, "success");
+    } catch {
+      onNotice("Clipboard permission denied", "error");
+    }
+  };
+
+  return (
+    <section
+      data-tour="station-link"
+      className="rounded-2xl border border-[#242A27] bg-[#121514] p-5"
+    >
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-[#7F8B86]">
+            <Globe className="h-3.5 w-3.5 text-[#5B5BFF]" />
+            Permanent Broadcaster Link
+          </div>
+          {station ? (
+            <p className="text-sm text-[#C2CBC7]">
+              Public Live streams, Premieres, and your Off-Air Playlist automatically appear at{" "}
+              <span className="font-mono font-semibold text-white">/{station.slug}</span>.
+              Private sessions still require a 7-digit code.
+            </p>
+          ) : (
+            <p className="text-sm text-[#C2CBC7]">
+              Claim your permanent station link (e.g. <span className="font-mono text-white">/daniels-radio</span>) so listeners can bookmark one URL forever.
+            </p>
+          )}
+        </div>
+
+        <form onSubmit={handleSave} className="flex flex-wrap items-end gap-2.5">
+          <div className="min-w-[160px]">
+            <label className={LABEL_CLASS} htmlFor="station-display-name">
+              Station Name
+            </label>
+            <input
+              id="station-display-name"
+              className={INPUT_CLASS}
+              value={effectiveName}
+              onChange={(e) => setDisplayName(e.target.value)}
+              placeholder="My Radio Station"
+            />
+          </div>
+          <div className="min-w-[180px]">
+            <label className={LABEL_CLASS} htmlFor="station-slug">
+              Custom Link Slug
+            </label>
+            <div className="flex items-center rounded-lg border border-[#2A302D] bg-[#0D0F0E] px-3 focus-within:border-[#3B3BF5]">
+              <span className="font-mono text-xs text-[#7F8B86]">/</span>
+              <input
+                id="station-slug"
+                className="w-full bg-transparent py-2.5 pl-1 font-mono text-sm text-white placeholder-[#69726E] outline-none"
+                value={slugInput || station?.slug || ""}
+                onChange={(e) => setSlugInput(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))}
+                placeholder="your-station"
+              />
+            </div>
+            {effectiveSlug.length >= 3 && availability && (
+              <p
+                className={`mt-1 text-[11px] ${
+                  availability.available ? "text-emerald-400" : "text-red-400"
+                }`}
+              >
+                {availability.available
+                  ? "Link available"
+                  : availability.reason || "Unavailable"}
+              </p>
+            )}
+          </div>
+          <button
+            type="submit"
+            disabled={saving || (availability !== undefined && !availability.available)}
+            className={PRIMARY_BUTTON}
+          >
+            <Link2 className="h-4 w-4" />
+            {saving ? "Saving…" : station ? "Update Link" : "Claim Link"}
+          </button>
+          {station && (
+            <button
+              type="button"
+              onClick={() => void copyStationUrl()}
+              className={SECONDARY_BUTTON}
+            >
+              {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+              {copied ? "Copied" : "Share Link"}
+            </button>
+          )}
+        </form>
+      </div>
     </section>
   );
 }

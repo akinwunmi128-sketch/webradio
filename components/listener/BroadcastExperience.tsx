@@ -15,6 +15,7 @@ import {
   Image as ImageIcon,
   Lock,
   Radio,
+  Sparkles,
 } from "lucide-react";
 import ProductTour, { type TourStep } from "@/components/ProductTour";
 import ThemeToggle from "@/components/ThemeToggle";
@@ -36,13 +37,13 @@ type Props = {
 const LISTENER_TOUR_STEPS: TourStep[] = [
   {
     target: "audio-player",
-    title: "Audio Player & Live / Off-Air badge",
-    body: "Tune in instantly with no account needed. The badge shows whether the station is live, scheduled with off-air radio, or playing a 21-day replay.",
+    title: "Live, Premiere & Off-Air Badges",
+    body: "Tune in with zero login. The player badge shows LIVE (pulsing red), PREMIERE (royal blue), or OFF-AIR when playing station music.",
   },
   {
     target: "live-chat",
     title: "Live Chat",
-    body: "Chat with other listeners in real time during a live broadcast, and replay the archived chat synced to the recording.",
+    body: "Chat with other listeners in real time during a live broadcast or premiere, and replay archived chat synced to the recording.",
   },
   {
     target: "comments",
@@ -51,8 +52,8 @@ const LISTENER_TOUR_STEPS: TourStep[] = [
   },
   {
     target: "share-link",
-    title: "Share this station",
-    body: "Copy or share your unique /[code] link to invite friends. Zero login required to listen.",
+    title: "Share this link",
+    body: "Copy or share this link to invite friends. Public broadcasts also appear on the broadcaster's permanent station link; private sessions use a 7-digit code.",
   },
 ];
 
@@ -252,17 +253,26 @@ function BroadcastContent({ code }: Props) {
         {broadcast.status === "scheduled" && (
           <div className="space-y-5">
             <section className="rounded-2xl border border-[#2A302D] bg-gradient-to-b from-[#141722] to-[#0E1014] p-6 text-center">
+              <div className="mb-3 flex justify-center">
+                {broadcast.broadcastMode === "premiere" ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[#3B3BF5] bg-[#0A08AB] px-3 py-1 text-xs font-bold uppercase tracking-wider text-white">
+                    <Sparkles className="h-3.5 w-3.5" /> PREMIERE
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2A302D] bg-[#161A18] px-3 py-1 text-xs font-bold uppercase tracking-wider text-[#9BA5A0]">
+                    OFF-AIR
+                  </span>
+                )}
+              </div>
               <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#9BA5A0]">
-                Starts in
+                {broadcast.broadcastMode === "premiere" ? "Premiere starts in" : "Starts in"}
               </p>
               <div className="mt-3 font-mono text-4xl font-semibold tracking-widest text-white sm:text-5xl">
                 {formatCountdown(countdownMs)}
               </div>
               <p className="mt-2 text-xs text-[#7F8B86]">DD:HH:MM:SS</p>
             </section>
-            {offAirPlayer ?? (
-              <FallbackAudioPlayer src={broadcast.fallbackUrl || "/fallback.mp3"} />
-            )}
+            {offAirPlayer ?? <FallbackAudioPlayer />}
           </div>
         )}
 
@@ -271,6 +281,7 @@ function BroadcastContent({ code }: Props) {
             <LiveAudioPlayer
               code={broadcast.code}
               broadcastQuality={broadcast.quality as Quality}
+              broadcastMode={broadcast.broadcastMode ?? "live"}
             />
             <CommunityPanel broadcastId={broadcast._id} status={broadcast.status} />
           </div>
@@ -287,6 +298,7 @@ function BroadcastContent({ code }: Props) {
               broadcastId={broadcast._id}
               recordingUrl={broadcast.recordingUrl}
               expiresAt={broadcast.expiresAt}
+              allowDownload={broadcast.allowDownload === true}
               onCurrentTimeChange={(seconds) => setReplayTimeMs(seconds * 1000)}
             />
           ) : (
@@ -294,6 +306,7 @@ function BroadcastContent({ code }: Props) {
               <ReplayAudioPlayer
                 broadcastId={broadcast._id}
                 expiresAt={broadcast.expiresAt}
+                allowDownload={broadcast.allowDownload === true}
               />
             )
           ))}

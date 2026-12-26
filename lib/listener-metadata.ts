@@ -45,25 +45,42 @@ export async function getBroadcastMetadata(
   "use cache";
   cacheLife("seconds");
 
-  if (!/^\d{7}$/.test(code)) return null;
+  if (/^\d{7}$/.test(code)) {
+    const broadcast = await convexQuery<{
+      title: string;
+      description: string;
+      status: "scheduled" | "live" | "ended" | "expired";
+      thumbnailUrl?: string;
+    }>("broadcasts:getByCode", { code });
 
-  const broadcast = await convexQuery<{
-    title: string;
-    description: string;
-    status: "scheduled" | "live" | "ended" | "expired";
-    thumbnailUrl?: string;
-  }>("broadcasts:getByCode", { code });
+    if (!broadcast) return null;
 
-  if (!broadcast) return null;
+    const thumbnailUrl = broadcast.thumbnailUrl
+      ? await convexQuery<string | null>("storage:getThumbnailUrl", { code })
+      : null;
 
-  const thumbnailUrl = broadcast.thumbnailUrl
-    ? await convexQuery<string | null>("storage:getThumbnailUrl", { code })
-    : null;
+    return {
+      title: broadcast.title,
+      description: broadcast.description,
+      status: broadcast.status,
+      thumbnailUrl: thumbnailUrl ?? null,
+    };
+  }
+
+  const stationData = await convexQuery<{
+    station: { displayName: string; bio: string | null };
+    broadcast: { title: string; description: string } | null;
+  }>("stations:getStationPage", { slug: code.toLowerCase() });
+
+  if (!stationData) return null;
 
   return {
-    title: broadcast.title,
-    description: broadcast.description,
-    status: broadcast.status,
-    thumbnailUrl: thumbnailUrl ?? null,
+    title: stationData.broadcast?.title || stationData.station.displayName,
+    description:
+      stationData.broadcast?.description ||
+      stationData.station.bio ||
+      `Listen to ${stationData.station.displayName} on WebRadio.`,
+    status: stationData.broadcast ? "live" : "scheduled",
+    thumbnailUrl: null,
   };
 }

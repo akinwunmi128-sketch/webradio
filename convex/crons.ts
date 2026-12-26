@@ -10,4 +10,11 @@ crons.daily(
   internal.broadcasts.expireOldBroadcasts,
 );
 
+// Promote scheduled premieres at their start time so chat/analytics open on schedule.
+crons.interval(
+  "Start scheduled premieres",
+  { minutes: 1 },
+  internal.broadcasts.startScheduledPremieres,
+);
+
 export default crons;

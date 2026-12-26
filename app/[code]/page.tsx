@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import { Radio } from "lucide-react";
 import BroadcastExperience from "@/components/listener/BroadcastExperience";
+import StationExperience from "@/components/listener/StationExperience";
 import { getBroadcastMetadata } from "@/lib/listener-metadata";
 
 const STATUS_LABELS = {
@@ -68,7 +69,10 @@ async function BroadcastContent({
   params: Promise<{ code: string }>;
 }) {
   const { code } = await params;
-  return <BroadcastExperience code={code} />;
+  if (/^\d{7}$/.test(code)) {
+    return <BroadcastExperience code={code} />;
+  }
+  return <StationExperience slug={code.toLowerCase()} />;
 }
 
 function BroadcastLoading() {

@@ -8,6 +8,7 @@ import {
   Play,
   Radio,
   SlidersHorizontal,
+  Sparkles,
   Volume2,
   VolumeX,
 } from "lucide-react";
@@ -31,9 +32,14 @@ const QUALITY_CUTOFF_HZ: Record<QualityPreference, number> = {
 type Props = {
   code: string;
   broadcastQuality: Quality;
+  broadcastMode?: "live" | "premiere";
 };
 
-export default function LiveAudioPlayer({ code, broadcastQuality }: Props) {
+export default function LiveAudioPlayer({
+  code,
+  broadcastQuality,
+  broadcastMode = "live",
+}: Props) {
   const [status, setStatus] = useState<"connecting" | "ready" | "error">(
     "connecting",
   );
@@ -242,9 +248,15 @@ export default function LiveAudioPlayer({ code, broadcastQuality }: Props) {
     <section className="overflow-hidden rounded-2xl border border-[#2A302D] bg-gradient-to-b from-[#141722] via-[#11141A] to-[#0E1014] p-5 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-2 rounded-full border border-red-500/40 bg-red-500/15 px-3 py-1 text-xs font-bold uppercase tracking-wider text-red-300">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" /> LIVE
-          </span>
+          {broadcastMode === "premiere" ? (
+            <span className="inline-flex items-center gap-2 rounded-full border border-[#3B3BF5] bg-[#0A08AB] px-3 py-1 text-xs font-bold uppercase tracking-wider text-white">
+              <Sparkles className="h-3.5 w-3.5" /> PREMIERE
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-2 rounded-full border border-red-500/40 bg-red-500/15 px-3 py-1 text-xs font-bold uppercase tracking-wider text-red-300">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" /> LIVE
+            </span>
+          )}
           {status === "connecting" && (
             <span className="inline-flex items-center gap-1.5 text-xs text-[#9BA5A0]">
               <Loader2 className="h-3.5 w-3.5 animate-spin" /> Connecting…

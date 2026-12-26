@@ -1,13 +1,61 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
-import type { Id } from "./_generated/dataModel";
-import { mutation, query } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { requireBroadcastOwner } from "./broadcasts";
 
 // Convex storage IDs are opaque base64url-like strings without URL punctuation.
 const STORAGE_ID_PATTERN = /^[A-Za-z0-9_-]{20,}$/;
 
-/** Step 1 of uploading a thumbnail or replay: get a short-lived upload URL from Convex storage. */
+type PlaylistOwner =
+  | { kind: "station"; doc: Doc<"stations"> }
+  | { kind: "broadcast"; doc: Doc<"broadcasts"> };
+
+async function requirePlaylistOwner(
+  ctx: MutationCtx,
+  args: { code?: string; slug?: string },
+): Promise<PlaylistOwner> {
+  const userId = await getAuthUserId(ctx);
+  if (!userId) throw new ConvexError("Authentication required");
+
+  if (args.slug) {
+    const station = await ctx.db
+      .query("stations")
+      .withIndex("by_slug", (q) => q.eq("slug", args.slug!))
+      .first();
+    if (!station) throw new ConvexError(`Station ${args.slug} not found`);
+    if (station.userId !== userId) {
+      throw new ConvexError("You do not own this station");
+    }
+    return { kind: "station", doc: station };
+  }
+
+  if (args.code) {
+    const { broadcast } = await requireBroadcastOwner(ctx, args.code);
+    return { kind: "broadcast", doc: broadcast };
+  }
+
+  throw new ConvexError("Provide a station slug or broadcast code");
+}
+
+function patchPlaylist(
+  ctx: MutationCtx,
+  owner: PlaylistOwner,
+  patch: Pick<
+    Partial<Doc<"stations"> & Doc<"broadcasts">>,
+    "fallbackPlaylist" | "fallbackEnabled" | "fallbackShuffle"
+  >,
+) {
+  if (owner.kind === "station") {
+    return ctx.db.patch(owner.doc._id, {
+      ...patch,
+      updatedAt: Date.now(),
+    });
+  }
+  return ctx.db.patch(owner.doc._id, patch);
+}
+
+/** Step 1 of uploading a thumbnail, replay, or premiere: get a short-lived upload URL. */
 export const generateUploadUrl = mutation({
   args: {},
   handler: async (ctx) => {
@@ -26,22 +74,7 @@ export const saveThumbnail = mutation({
     storageId: v.id("_storage"),
   },
   handler: async (ctx, args) => {
-    const userId = await getAuthUserId(ctx);
-    if (!userId) {
-      throw new ConvexError("Authentication required");
-    }
-    const broadcast = await ctx.db
-      .query("broadcasts")
-      .withIndex("by_code", (q) => q.eq("code", args.code))
-      .first();
-
-    if (!broadcast) {
-      throw new ConvexError(`Broadcast ${args.code} not found`);
-    }
-    if (broadcast.ownerId !== userId) {
-      throw new ConvexError("You do not have permission to update this broadcast");
-    }
-
+    const { broadcast } = await requireBroadcastOwner(ctx, args.code);
     await ctx.db.patch(broadcast._id, { thumbnailUrl: args.storageId });
     return broadcast._id;
   },
@@ -88,6 +121,56 @@ export const saveRecording = mutation({
   },
 });
 
+/** Attach a pre-uploaded premiere audio file to a scheduled or instant broadcast. */
+export const savePremiereAudio = mutation({
+  args: {
+    code: v.string(),
+    storageId: v.id("_storage"),
+    durationMs: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const { broadcast } = await requireBroadcastOwner(ctx, args.code);
+    if (
+      broadcast.premiereStorageId &&
+      broadcast.premiereStorageId !== args.storageId
+    ) {
+      try {
+        await ctx.storage.delete(broadcast.premiereStorageId);
+      } catch {
+        // Ignore missing previous file.
+      }
+    }
+    await ctx.db.patch(broadcast._id, {
+      premiereStorageId: args.storageId,
+      ...(args.durationMs !== undefined
+        ? { premiereDurationMs: Math.max(0, args.durationMs) }
+        : {}),
+    });
+    return broadcast._id;
+  },
+});
+
+/** Public protected source for a premiere audio file (download URL only when allowed). */
+export const getPremiereSource = query({
+  args: { code: v.string() },
+  handler: async (ctx, args) => {
+    const broadcast = await ctx.db
+      .query("broadcasts")
+      .withIndex("by_code", (q) => q.eq("code", args.code))
+      .first();
+    if (!broadcast?.premiereStorageId) return null;
+
+    const allowDownload = broadcast.allowDownload === true;
+    return {
+      streamUrl: `/api/fallback-stream/${broadcast.premiereStorageId}`,
+      downloadUrl: allowDownload
+        ? await ctx.storage.getUrl(broadcast.premiereStorageId)
+        : null,
+      allowDownload,
+    };
+  },
+});
+
 /** Quick status check for a broadcast's replay upload. */
 export const getRecordingStatus = query({
   args: { code: v.string() },
@@ -108,20 +191,21 @@ export const getRecordingStatus = query({
   },
 });
 
-/** Append an uploaded audio track to the broadcaster's Off-Air Radio playlist. */
+/** Append an uploaded audio track to a station's or broadcast's Off-Air Radio playlist. */
 export const addFallbackTrack = mutation({
   args: {
-    code: v.string(),
+    code: v.optional(v.string()),
+    slug: v.optional(v.string()),
     storageId: v.id("_storage"),
     name: v.string(),
   },
   handler: async (ctx, args) => {
-    const { broadcast } = await requireBroadcastOwner(ctx, args.code);
-    const current = broadcast.fallbackPlaylist ?? [];
+    const owner = await requirePlaylistOwner(ctx, args);
+    const current = owner.doc.fallbackPlaylist ?? [];
     const nextOrder =
       current.length === 0 ? 0 : Math.max(...current.map((t) => t.order)) + 1;
 
-    await ctx.db.patch(broadcast._id, {
+    await patchPlaylist(ctx, owner, {
       fallbackPlaylist: [
         ...current,
         {
@@ -139,12 +223,13 @@ export const addFallbackTrack = mutation({
 /** Remove a track from the playlist and delete its file from Convex storage. */
 export const removeFallbackTrack = mutation({
   args: {
-    code: v.string(),
+    code: v.optional(v.string()),
+    slug: v.optional(v.string()),
     storageId: v.id("_storage"),
   },
   handler: async (ctx, args) => {
-    const { broadcast } = await requireBroadcastOwner(ctx, args.code);
-    const remaining = (broadcast.fallbackPlaylist ?? []).filter(
+    const owner = await requirePlaylistOwner(ctx, args);
+    const remaining = (owner.doc.fallbackPlaylist ?? []).filter(
       (track) => track.storageId !== args.storageId,
     );
 
@@ -154,12 +239,12 @@ export const removeFallbackTrack = mutation({
       // Ignore missing file so the playlist entry is still removed.
     }
 
-    await ctx.db.patch(broadcast._id, {
+    await patchPlaylist(ctx, owner, {
       fallbackPlaylist: remaining.map((track, index) => ({
         ...track,
         order: index,
       })),
-      fallbackEnabled: remaining.length > 0 ? broadcast.fallbackEnabled : false,
+      fallbackEnabled: remaining.length > 0 ? owner.doc.fallbackEnabled : false,
     });
     return remaining.length;
   },
@@ -168,12 +253,13 @@ export const removeFallbackTrack = mutation({
 /** Reorder playlist tracks by their storage IDs (owner only). */
 export const reorderFallbackPlaylist = mutation({
   args: {
-    code: v.string(),
+    code: v.optional(v.string()),
+    slug: v.optional(v.string()),
     orderedStorageIds: v.array(v.id("_storage")),
   },
   handler: async (ctx, args) => {
-    const { broadcast } = await requireBroadcastOwner(ctx, args.code);
-    const current = broadcast.fallbackPlaylist ?? [];
+    const owner = await requirePlaylistOwner(ctx, args);
+    const current = owner.doc.fallbackPlaylist ?? [];
     const byId = new Map(current.map((track) => [track.storageId, track]));
 
     if (
@@ -187,52 +273,103 @@ export const reorderFallbackPlaylist = mutation({
       ...byId.get(storageId)!,
       order,
     }));
-    await ctx.db.patch(broadcast._id, { fallbackPlaylist: reordered });
+    await patchPlaylist(ctx, owner, { fallbackPlaylist: reordered });
     return reordered.length;
+  },
+});
+
+/** Toggle off-air playback for a station or broadcast (owner only). */
+export const toggleFallbackAudio = mutation({
+  args: {
+    code: v.optional(v.string()),
+    slug: v.optional(v.string()),
+    enabled: v.boolean(),
+  },
+  handler: async (ctx, args) => {
+    const owner = await requirePlaylistOwner(ctx, args);
+    await patchPlaylist(ctx, owner, { fallbackEnabled: args.enabled });
+    return owner.doc._id;
+  },
+});
+
+/** Toggle shuffle for a station or broadcast playlist (owner only). */
+export const toggleFallbackShuffle = mutation({
+  args: {
+    code: v.optional(v.string()),
+    slug: v.optional(v.string()),
+    shuffle: v.boolean(),
+  },
+  handler: async (ctx, args) => {
+    const owner = await requirePlaylistOwner(ctx, args);
+    await patchPlaylist(ctx, owner, { fallbackShuffle: args.shuffle });
+    return owner.doc._id;
   },
 });
 
 /** Public playlist data for listeners: only proxy URLs, never raw Convex storage URLs. */
 export const getFallbackPlaylist = query({
-  args: { code: v.string() },
-  handler: async (ctx, args) => {
-    const broadcast = await ctx.db
-      .query("broadcasts")
-      .withIndex("by_code", (q) => q.eq("code", args.code))
-      .first();
+  args: { code: v.optional(v.string()), slug: v.optional(v.string()) },
+  handler: async (ctx, args): Promise<{
+    tracks: Array<{ id: string; name: string; streamUrl: string }>;
+    enabled: boolean;
+    shuffle: boolean;
+  }> => {
+    let playlist: Doc<"stations">["fallbackPlaylist"] | undefined;
+    let enabled = false;
+    let shuffle = false;
 
-    if (!broadcast) {
-      return { tracks: [] as Array<{ id: string; name: string; streamUrl: string }>, enabled: false, shuffle: false };
+    if (args.slug) {
+      const station = await ctx.db
+        .query("stations")
+        .withIndex("by_slug", (q) => q.eq("slug", args.slug!))
+        .first();
+      playlist = station?.fallbackPlaylist;
+      enabled = station?.fallbackEnabled === true;
+      shuffle = station?.fallbackShuffle === true;
+    } else if (args.code) {
+      const broadcast = await ctx.db
+        .query("broadcasts")
+        .withIndex("by_code", (q) => q.eq("code", args.code!))
+        .first();
+      playlist = broadcast?.fallbackPlaylist;
+      enabled = broadcast?.fallbackEnabled === true;
+      shuffle = broadcast?.fallbackShuffle === true;
     }
 
-    const tracks = [...(broadcast.fallbackPlaylist ?? [])]
-      .sort((a, b) => a.order - b.order)
-      .map((track) => ({
-        id: track.storageId as string,
-        name: track.name,
-        streamUrl: `/api/fallback-stream/${track.storageId}`,
-      }));
-
     return {
-      tracks,
-      enabled: broadcast.fallbackEnabled === true,
-      shuffle: broadcast.fallbackShuffle === true,
+      tracks: [...(playlist ?? [])]
+        .sort((a, b) => a.order - b.order)
+        .map((track) => ({
+          id: track.storageId as string,
+          name: track.name,
+          streamUrl: `/api/fallback-stream/${track.storageId}`,
+        })),
+      enabled,
+      shuffle,
     };
   },
 });
 
 /**
  * Server-side helper for /api/fallback-stream/[storageId]: resolve the upstream
- * storage URL and file metadata for a track that belongs to a broadcast playlist.
+ * storage URL and file metadata for a track that belongs to a station playlist,
+ * broadcast playlist, or pre-uploaded premiere.
  */
 export const getFallbackStreamSource = query({
   args: { storageId: v.id("_storage") },
   handler: async (ctx, args) => {
+    const stations = await ctx.db.query("stations").collect();
     const broadcasts = await ctx.db.query("broadcasts").collect();
-    const belongsToPlaylist = broadcasts.some((broadcast) =>
-      broadcast.fallbackPlaylist?.some((track) => track.storageId === args.storageId),
-    );
-    if (!belongsToPlaylist) return null;
+    const allowed =
+      stations.some((s) =>
+        s.fallbackPlaylist?.some((track) => track.storageId === args.storageId),
+      ) ||
+      broadcasts.some(
+        (b) =>
+          b.premiereStorageId === args.storageId ||
+          b.fallbackPlaylist?.some((track) => track.storageId === args.storageId),
+      );
+    if (!allowed) return null;
 
     const metadata = await ctx.db.system.get("_storage", args.storageId);
     const url = await ctx.storage.getUrl(args.storageId);

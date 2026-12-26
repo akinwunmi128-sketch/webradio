@@ -6,13 +6,37 @@ export const BROADCAST_STATUSES = ["scheduled", "live", "ended", "expired"] as c
 export const AUDIO_QUALITIES = ["low", "standard", "high"] as const;
 export const VISIBILITIES = ["public", "private"] as const;
 export const PLAYBACK_SPEEDS = [0.75, 1, 1.25, 1.5, 2] as const;
+export const BROADCAST_MODES = ["live", "premiere"] as const;
 
 export const REPLAY_WINDOW_MS = 21 * 24 * 60 * 60 * 1000; // 3 weeks
 
+const fallbackTrack = v.object({
+  storageId: v.id("_storage"),
+  name: v.string(),
+  order: v.number(),
+});
+
 export default defineSchema({
   ...authTables,
+
+  /** Permanent, customizable public station link owned by a signed-in broadcaster. */
+  stations: defineTable({
+    userId: v.id("users"),
+    slug: v.string(), // unique URL-safe slug, e.g. "daniels-radio"
+    displayName: v.string(),
+    bio: v.optional(v.string()),
+    fallbackPlaylist: v.optional(v.array(fallbackTrack)),
+    fallbackEnabled: v.optional(v.boolean()),
+    fallbackShuffle: v.optional(v.boolean()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_userId", ["userId"])
+    .index("by_slug", ["slug"]),
+
   broadcasts: defineTable({
     ownerId: v.optional(v.id("users")),
+    stationId: v.optional(v.id("stations")),
     code: v.string(), // 7-digit numeric code, e.g. "3486373"
     title: v.string(),
     description: v.string(),
@@ -23,6 +47,11 @@ export default defineSchema({
       v.literal("ended"),
       v.literal("expired"),
     ),
+    broadcastMode: v.optional(v.union(v.literal("live"), v.literal("premiere"))),
+    isPrivate: v.optional(v.boolean()), // private sessions are only reachable via /[code]
+    allowDownload: v.optional(v.boolean()), // default false — protects audio from downloads
+    premiereStorageId: v.optional(v.id("_storage")), // pre-uploaded premiere audio
+    premiereDurationMs: v.optional(v.number()),
     quality: v.union(v.literal("low"), v.literal("standard"), v.literal("high")),
     thumbnailUrl: v.optional(v.string()), // Convex storage ID or external image URL
     liveVisibility: v.union(v.literal("public"), v.literal("private")),
@@ -32,15 +61,7 @@ export default defineSchema({
     eqHigh: v.optional(v.number()),
     playbackSpeed: v.optional(v.number()), // 0.75, 1, 1.25, 1.5, 2
     fallbackUrl: v.string(),
-    fallbackPlaylist: v.optional(
-      v.array(
-        v.object({
-          storageId: v.id("_storage"),
-          name: v.string(),
-          order: v.number(),
-        }),
-      ),
-    ),
+    fallbackPlaylist: v.optional(v.array(fallbackTrack)),
     fallbackEnabled: v.optional(v.boolean()),
     fallbackShuffle: v.optional(v.boolean()),
     recordingUrl: v.optional(v.string()),
@@ -52,6 +73,8 @@ export default defineSchema({
   })
     .index("by_code", ["code"])
     .index("by_ownerId", ["ownerId"])
+    .index("by_stationId", ["stationId"])
+    .index("by_stationId_status", ["stationId", "status"])
     .index("by_status_expiresAt", ["status", "expiresAt"]),
 
   analytics: defineTable({

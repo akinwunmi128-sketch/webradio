@@ -52,15 +52,18 @@ async function insertChatMessage(
   if (!broadcast) {
     throw new ConvexError("Broadcast not found");
   }
-  if (broadcast.status !== "live") {
-    throw new ConvexError("Live chat is only available during live broadcasts");
+  const premiereActive =
+    broadcast.broadcastMode === "premiere" &&
+    broadcast.status === "scheduled" &&
+    broadcast.scheduledFor <= Date.now();
+  if (broadcast.status !== "live" && !premiereActive) {
+    throw new ConvexError("Live chat is only available while live or premiere is playing");
   }
 
   const { senderName, text } = validateChatInput(args.senderName, args.text);
   const now = Date.now();
-  const offsetMs = broadcast.startedAt
-    ? Math.max(0, now - broadcast.startedAt)
-    : undefined;
+  const origin = broadcast.startedAt ?? (premiereActive ? broadcast.scheduledFor : undefined);
+  const offsetMs = origin ? Math.max(0, now - origin) : undefined;
 
   const messageId = await ctx.db.insert("messages", {
     broadcastId: args.broadcastId,
