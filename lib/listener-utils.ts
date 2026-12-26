@@ -47,3 +47,38 @@ export function formatTimeLabel(timestamp: number): string {
     minute: "2-digit",
   });
 }
+
+/** Saved listener nickname, persisted across visits in localStorage. */
+export function getSavedDisplayName(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return localStorage.getItem(DISPLAY_NAME_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function saveDisplayName(name: string): void {
+  try {
+    if (name) localStorage.setItem(DISPLAY_NAME_KEY, name);
+    else localStorage.removeItem(DISPLAY_NAME_KEY);
+  } catch {
+    // localStorage may be unavailable.
+  }
+}
+
+/** Compact relative timestamp for community posts. */
+export function formatRelativeTime(timestamp: number, now = Date.now()): string {
+  const seconds = Math.max(0, Math.floor((now - timestamp) / 1000));
+  if (seconds < 60) return "just now";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d ago`;
+  return new Date(timestamp).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+  });
+}

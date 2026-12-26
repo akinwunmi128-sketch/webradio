@@ -21,6 +21,7 @@ import {
   Users,
 } from "lucide-react";
 import AudioStudio from "@/components/admin/AudioStudio";
+import ModerationPanel from "@/components/admin/ModerationPanel";
 import OffAirPlaylist from "@/components/admin/OffAirPlaylist";
 import { api } from "@/convex/_generated/api";
 import type { Doc } from "@/convex/_generated/dataModel";
@@ -462,6 +463,12 @@ function AdminStudio() {
                   onNotice={showNotice}
                 />
 
+                <ModerationPanel
+                  key={`moderation-${selected.code}`}
+                  broadcast={selected}
+                  onNotice={showNotice}
+                />
+
                 <SettingsEditor
                   key={selected._id}
                   broadcast={selected}
@@ -505,7 +512,7 @@ function AnalyticsStrip({
     { label: "Active Listeners", value: analytics?.activeListeners ?? 0, icon: Users },
     { label: "Peak Listeners", value: analytics?.peakListeners ?? 0, icon: Radio },
     { label: "Likes", value: analytics?.likeCount ?? 0, icon: Heart },
-    { label: "Comments", value: analytics?.messageCount ?? 0, icon: MessageSquare },
+    { label: "Chat Messages", value: analytics?.messageCount ?? 0, icon: MessageSquare },
     { label: "Shares", value: analytics?.shareCount ?? 0, icon: Share2 },
     { label: "Downloads", value: analytics?.downloadCount ?? 0, icon: Download },
   ];

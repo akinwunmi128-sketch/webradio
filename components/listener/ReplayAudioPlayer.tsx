@@ -23,12 +23,14 @@ type Props = {
   broadcastId: Id<"broadcasts">;
   recordingUrl?: string;
   expiresAt?: number;
+  onCurrentTimeChange?: (seconds: number) => void;
 };
 
 export default function ReplayAudioPlayer({
   broadcastId,
   recordingUrl,
   expiresAt,
+  onCurrentTimeChange,
 }: Props) {
   const incrementReplayCount = useMutation(api.analytics.incrementReplayCount);
   const incrementDownloadCount = useMutation(api.analytics.incrementDownloadCount);
@@ -120,7 +122,11 @@ export default function ReplayAudioPlayer({
         src={recordingUrl}
         preload="metadata"
         onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
-        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+        onTimeUpdate={(e) => {
+          const next = e.currentTarget.currentTime;
+          setCurrentTime(next);
+          onCurrentTimeChange?.(next);
+        }}
         onEnded={() => setPlaying(false)}
         onPlay={() => {
           setPlaying(true);
@@ -154,6 +160,7 @@ export default function ReplayAudioPlayer({
             onChange={(e) => {
               const next = Number(e.target.value);
               setCurrentTime(next);
+              onCurrentTimeChange?.(next);
               if (audioRef.current) audioRef.current.currentTime = next;
             }}
             aria-label="Replay scrub bar"

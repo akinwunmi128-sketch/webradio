@@ -78,5 +78,18 @@ export default defineSchema({
     senderName: v.string(),
     text: v.string(),
     createdAt: v.number(),
-  }).index("by_broadcastId", ["broadcastId"]),
+    offsetMs: v.optional(v.number()), // ms elapsed since broadcast.startedAt
+  })
+    .index("by_broadcastId", ["broadcastId"])
+    .index("by_broadcastId_createdAt", ["broadcastId", "createdAt"]),
+
+  comments: defineTable({
+    broadcastId: v.id("broadcasts"),
+    authorName: v.string(),
+    text: v.string(),
+    isBroadcaster: v.optional(v.boolean()),
+    createdAt: v.number(),
+  })
+    .index("by_broadcastId", ["broadcastId"])
+    .index("by_broadcastId_createdAt", ["broadcastId", "createdAt"]),
 });

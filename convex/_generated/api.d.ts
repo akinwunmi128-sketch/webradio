@@ -11,6 +11,7 @@
 import type * as analytics from "../analytics.js";
 import type * as auth from "../auth.js";
 import type * as broadcasts from "../broadcasts.js";
+import type * as community from "../community.js";
 import type * as crons from "../crons.js";
 import type * as http from "../http.js";
 import type * as messages from "../messages.js";
@@ -27,6 +28,7 @@ declare const fullApi: ApiFromModules<{
   analytics: typeof analytics;
   auth: typeof auth;
   broadcasts: typeof broadcasts;
+  community: typeof community;
   crons: typeof crons;
   http: typeof http;
   messages: typeof messages;

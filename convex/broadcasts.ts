@@ -336,6 +336,20 @@ export const remove = mutation({
         // Ignore missing playlist files during cleanup.
       }
     }
+    const chatMessages = await ctx.db
+      .query("messages")
+      .withIndex("by_broadcastId", (q) => q.eq("broadcastId", broadcast._id))
+      .collect();
+    for (const message of chatMessages) {
+      await ctx.db.delete(message._id);
+    }
+    const comments = await ctx.db
+      .query("comments")
+      .withIndex("by_broadcastId", (q) => q.eq("broadcastId", broadcast._id))
+      .collect();
+    for (const comment of comments) {
+      await ctx.db.delete(comment._id);
+    }
     await ctx.db.delete(broadcast._id);
     return broadcast._id;
   },

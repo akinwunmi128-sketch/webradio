@@ -19,10 +19,10 @@ import {
 import { api } from "@/convex/_generated/api";
 import { formatDateTime } from "@/lib/admin-constants";
 import { formatCountdown, getListenerId } from "@/lib/listener-utils";
+import CommunityPanel from "./CommunityPanel";
 import EngagementBar from "./EngagementBar";
 import FallbackAudioPlayer from "./FallbackAudioPlayer";
 import LiveAudioPlayer from "./LiveAudioPlayer";
-import LiveChat from "./LiveChat";
 import OffAirRadioPlayer from "./OffAirRadioPlayer";
 import ReplayAudioPlayer from "./ReplayAudioPlayer";
 import type { Quality } from "@/lib/admin-constants";
@@ -84,6 +84,7 @@ function BroadcastContent({ code }: Props) {
   const heartbeat = useMutation(api.analytics.heartbeat);
 
   const [now, setNow] = useState(() => Date.now());
+  const [replayTimeMs, setReplayTimeMs] = useState(0);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -139,6 +140,10 @@ function BroadcastContent({ code }: Props) {
       shuffle={fallbackPlaylist!.shuffle}
     />
   ) : null;
+  const hasReplayAudio =
+    broadcast.status === "ended" &&
+    broadcast.postStreamVisibility === "public" &&
+    Boolean(broadcast.recordingUrl);
 
   return (
     <main className="min-h-screen flex-1 bg-[#0D0F0E] text-white">
@@ -232,7 +237,7 @@ function BroadcastContent({ code }: Props) {
               code={broadcast.code}
               broadcastQuality={broadcast.quality as Quality}
             />
-            <LiveChat broadcastId={broadcast._id} />
+            <CommunityPanel broadcastId={broadcast._id} status={broadcast.status} />
           </div>
         )}
 
@@ -247,6 +252,7 @@ function BroadcastContent({ code }: Props) {
               broadcastId={broadcast._id}
               recordingUrl={broadcast.recordingUrl}
               expiresAt={broadcast.expiresAt}
+              onCurrentTimeChange={(seconds) => setReplayTimeMs(seconds * 1000)}
             />
           ) : (
             offAirPlayer ?? (
@@ -262,6 +268,15 @@ function BroadcastContent({ code }: Props) {
             title="This 3-week replay window has ended"
             message="The recording is no longer available. Thanks for listening!"
             action={{ href: "/", label: "Back to WebRadio" }}
+          />
+        )}
+
+        {broadcast.status !== "live" && (
+          <CommunityPanel
+            broadcastId={broadcast._id}
+            status={broadcast.status}
+            hasReplayAudio={hasReplayAudio}
+            replayTimeMs={replayTimeMs}
           />
         )}
 
