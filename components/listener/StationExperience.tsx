@@ -10,7 +10,7 @@ import AnnouncementBanner from "./AnnouncementBanner";
 import SpotifyEmbed from "./SpotifyEmbed";
 import { SiteTip, SiteTipsControl } from "@/components/SiteTips";
 import { api } from "@/convex/_generated/api";
-import type { Quality } from "@/lib/admin-constants";
+import { formatDateTime, type Quality } from "@/lib/admin-constants";
 import { formatCountdown, getListenerId } from "@/lib/listener-utils";
 import CommunityPanel from "./CommunityPanel";
 import EngagementBar from "./EngagementBar";
@@ -106,10 +106,11 @@ export default function StationExperience({ slug }: { slug: string }) {
     );
   }
 
-  const { station, upcomingPremiere, playlist: legacyPlaylist } = data;
+  const { station, upcomingPremiere, upcoming, playlist: legacyPlaylist } = data;
   const playlist = selectedFallback ?? legacyPlaylist;
   const offAirActive = playlist.enabled && playlist.tracks.length > 0;
   const mode = broadcast?.broadcastMode ?? "live";
+  const spotifySource = broadcast?.spotifyUrl || station.spotifyUrl;
 
   return (
     <main className="min-h-screen flex-1 bg-[#0D0F0E] text-white">
@@ -167,6 +168,8 @@ export default function StationExperience({ slug }: { slug: string }) {
             <h1 className="mt-3 text-2xl font-semibold tracking-tight sm:text-3xl">
               {broadcast ? broadcast.title : station.displayName}
             </h1>
+            {broadcast && <p className="mt-1 text-xs font-medium text-[#A6AFAB]">{station.displayName}</p>}
+            {station.about && <p className="mt-2 text-sm leading-relaxed text-[#A6AFAB]">{station.about}</p>}
             {(broadcast?.description || station.bio) && (
               <p className="mt-2 text-sm leading-relaxed text-[#A6AFAB]">
                 {broadcast?.description || station.bio}
@@ -174,6 +177,8 @@ export default function StationExperience({ slug }: { slug: string }) {
             )}
           </div>
         </section>
+
+        {(upcoming.length > 0 || station.recurringServices.length > 0) && <section className="rounded-xl border border-[#242A27] bg-[#121514] p-4"><h2 className="text-sm font-semibold text-white">Upcoming / Scheduled</h2>{upcoming.length > 0 && <ul className="mt-2 divide-y divide-[#242A27]">{upcoming.map((event) => <li key={event.code}><Link href={`/${station.slug}/${event.code}`} className="flex flex-wrap items-center justify-between gap-2 py-2.5 hover:text-white"><span className="min-w-0"><span className="block truncate text-sm font-medium text-[#E7ECE9]">{event.title}</span>{event.description && <span className="block truncate text-xs text-[#7F8B86]">{event.description}</span>}</span><span className="shrink-0 text-right text-[11px] text-[#A6AFAB]">{event.isPremiere ? "Premiere" : "Live"} · {formatDateTime(event.scheduledFor)}</span></Link></li>)}</ul>}{station.recurringServices.length > 0 && <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 border-t border-[#242A27] pt-2 text-[11px] text-[#7F8B86]">{station.recurringServices.map((service, index) => <span key={`${service.title}-${index}`}>{["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][service.dayOfWeek]} {service.time} · {service.title}</span>)}</div>}</section>}
 
         {broadcast ? (
           <>
@@ -184,10 +189,10 @@ export default function StationExperience({ slug }: { slug: string }) {
               sharePath={`/${station.slug}/${broadcast.code}`}
             />
             <AnnouncementBanner message={broadcast.announcement} durationMode={broadcast.announcementDurationMode} durationMs={broadcast.announcementDurationMs} scope={broadcast.announcementScope} />
-            <div data-tour="spotify-embed"><SpotifyEmbed url={broadcast.spotifyUrl || station.spotifyUrl} /></div>
+            <div data-tour="spotify-embed"><SpotifyEmbed url={broadcast.spotifyUrl || station.spotifyUrl} defaultOpen={Boolean(broadcast.spotifyUrl || station.spotifyUrl)} primary={Boolean(broadcast.spotifyUrl || station.spotifyUrl)} /></div>
             <SiteTip id="listener-player" tourTarget="auto-roll-tip">No refresh needed—live events and premieres start automatically here.</SiteTip>
             <div data-tour="audio-player" className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
-              {mode === "premiere" && broadcast.premiereStreamUrl ? (
+              {!spotifySource && mode === "premiere" && broadcast.premiereStreamUrl ? (
                 <PremiereSyncPlayer
                   streamUrl={broadcast.premiereStreamUrl}
                   title={broadcast.title}
@@ -195,16 +200,21 @@ export default function StationExperience({ slug }: { slug: string }) {
                   loop={broadcast.loop}
                   allowDownload={broadcast.allowDownload === true}
                   downloadUrl={broadcast.premiereDownloadUrl}
+                  artist={station.displayName}
+                  thumbnailUrl={broadcast.thumbnailResolvedUrl}
+                  serverTimestamp={data.serverNow}
                 />
-              ) : (
+              ) : !spotifySource ? (
                 <LiveAudioPlayer
                   code={broadcast.code}
                   roomName={broadcast.liveRoomName}
                   broadcastQuality={broadcast.quality as Quality}
                   broadcastMode={mode}
                   thumbnailUrl={broadcast.thumbnailResolvedUrl}
+                  title={broadcast.title}
+                  artist={station.displayName}
                 />
-              )}
+              ) : null}
               <CommunityPanel broadcastId={broadcast._id} status="live" />
             </div>
           </>
@@ -220,6 +230,8 @@ export default function StationExperience({ slug }: { slug: string }) {
                 loop={selectedFallback?.loop ?? true}
                 startedAt={selectedFallback?.startedAt}
                 totalDurationMs={selectedFallback?.totalDurationMs}
+                serverTimestamp={selectedFallback?.serverNow}
+                artist={station.displayName}
               />
             ) : (
               <FallbackAudioPlayer />

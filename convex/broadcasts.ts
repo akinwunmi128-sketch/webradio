@@ -85,7 +85,9 @@ export const create = mutation({
     title: v.string(),
     description: v.string(),
     customCode: v.optional(v.string()),
+    spotifyUrl: v.optional(v.string()),
     scheduledFor: v.number(),
+    autoStart: v.optional(v.boolean()),
     quality: qualityValidator,
     fallbackUrl: v.optional(v.string()),
     thumbnailUrl: v.optional(v.string()),
@@ -125,6 +127,7 @@ export const create = mutation({
       title: args.title,
       description: args.description,
       scheduledFor: args.scheduledFor,
+      autoStart: args.autoStart ?? (args.broadcastMode === "premiere" || Boolean(args.spotifyUrl?.trim())),
       status: "scheduled",
       broadcastMode: args.broadcastMode ?? "live",
       isPrivate,
@@ -134,6 +137,7 @@ export const create = mutation({
       quality: args.quality,
       fallbackUrl: args.fallbackUrl ?? "",
       thumbnailUrl: args.thumbnailUrl,
+      spotifyUrl: args.spotifyUrl?.trim() || undefined,
       announcement: args.announcement?.trim() || undefined,
       announcementScope: args.announcement?.trim() ? "event" : undefined,
       announcementDurationMode: args.announcementDurationMode,
@@ -160,12 +164,8 @@ export const create = mutation({
       downloadCount: 0,
     });
 
-    if (args.broadcastMode === "premiere" && args.premiereStorageId) {
-      await ctx.scheduler.runAt(
-        Math.max(now, args.scheduledFor),
-        internal.broadcasts.startScheduledPremiere,
-        { broadcastId },
-      );
+    if ((args.autoStart ?? (args.broadcastMode === "premiere" || Boolean(args.spotifyUrl?.trim()))) && args.scheduledFor > now) {
+      await ctx.scheduler.runAt(args.scheduledFor, internal.broadcasts.startScheduledPremiere, { broadcastId, scheduledFor: args.scheduledFor });
     }
 
     return { broadcastId, code };
@@ -275,6 +275,7 @@ export const goLiveNow = mutation({
     overrideActive: v.optional(v.boolean()),
     premiereStorageId: v.optional(v.id("_storage")),
     stationId: v.optional(v.id("stations")),
+    spotifyUrl: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const ownerId = await requireAuthUser(ctx);
@@ -336,6 +337,7 @@ export const goLiveNow = mutation({
         liveVisibility: visibility,
         postStreamVisibility: visibility,
         stationId: stationId ?? broadcast.stationId,
+        ...(args.spotifyUrl !== undefined ? { spotifyUrl: args.spotifyUrl.trim() || undefined } : {}),
         ...(args.premiereStorageId ? { premiereStorageId: args.premiereStorageId } : {}),
         ...(args.title?.trim() ? { title } : {}),
         ...(args.description?.trim() ? { description } : {}),
@@ -362,6 +364,7 @@ export const goLiveNow = mutation({
         liveVisibility: visibility,
         postStreamVisibility: visibility,
         stationId: stationId ?? reusable.stationId,
+        ...(args.spotifyUrl !== undefined ? { spotifyUrl: args.spotifyUrl.trim() || undefined } : {}),
         ...(args.premiereStorageId ? { premiereStorageId: args.premiereStorageId } : {}),
         ...(args.title?.trim() || reusable.title === "Live Broadcast"
           ? { title }
@@ -388,6 +391,7 @@ export const goLiveNow = mutation({
       isPrivate,
       allowDownload,
       premiereStorageId: args.premiereStorageId,
+      spotifyUrl: args.spotifyUrl?.trim() || undefined,
       quality,
       fallbackUrl: "",
       liveVisibility: visibility,
@@ -510,7 +514,7 @@ export const getByCode = query({
       .then(async (broadcast) => {
         if (!broadcast) return broadcast;
         const station = broadcast.stationId ? await ctx.db.get(broadcast.stationId) : null;
-        const withStationSlug = station ? { ...broadcast, stationSlug: station.slug } : broadcast;
+        const withStationSlug = station ? { ...broadcast, stationSlug: station.slug, stationName: station.displayName, serverNow: Date.now() } : broadcast;
         if (broadcast.announcement || !station?.announcement) return withStationSlug;
         return {
           ...withStationSlug,
@@ -760,6 +764,7 @@ export const startScheduledPremieres = internalMutation({
       .filter(
         (b) =>
           b.broadcastMode === "premiere" &&
+          b.autoStart !== false &&
           b.scheduledFor <= now &&
           b.premiereStorageId,
       )
@@ -787,12 +792,12 @@ export const startScheduledPremieres = internalMutation({
 
 /** Precise scheduled start for an uploaded Premiere; the recurring cron remains a recovery path. */
 export const startScheduledPremiere = internalMutation({
-  args: { broadcastId: v.id("broadcasts") },
-  handler: async (ctx, { broadcastId }) => {
+  args: { broadcastId: v.id("broadcasts"), scheduledFor: v.number() },
+  handler: async (ctx, { broadcastId, scheduledFor }) => {
     const broadcast = await ctx.db.get(broadcastId);
     if (
-      !broadcast || broadcast.status !== "scheduled" ||
-      broadcast.broadcastMode !== "premiere" || !broadcast.premiereStorageId
+      !broadcast || broadcast.status !== "scheduled" || broadcast.autoStart !== true ||
+      broadcast.scheduledFor !== scheduledFor
     ) return "skipped";
     const now = Date.now();
     const siblings = broadcast.stationId

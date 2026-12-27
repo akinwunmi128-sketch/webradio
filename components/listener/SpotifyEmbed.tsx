@@ -17,9 +17,9 @@ function spotifyEmbedUrl(value: string): string | null {
   } catch { return null; }
 }
 
-export default function SpotifyEmbed({ url }: { url?: string | null }) {
+export default function SpotifyEmbed({ url, defaultOpen = false, primary = false }: { url?: string | null; defaultOpen?: boolean; primary?: boolean }) {
   const embed = useMemo(() => url ? spotifyEmbedUrl(url) : null, [url]);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   if (!embed || !url) return null;
   return (
     <section className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)]">
@@ -28,7 +28,7 @@ export default function SpotifyEmbed({ url }: { url?: string | null }) {
       </button>
       {open && <div className="border-t border-[var(--border)] p-3">
         <iframe title="Spotify embed player" src={embed} className="h-[152px] w-full rounded-lg" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" loading="lazy" />
-        <p className="mt-2 flex flex-wrap items-center gap-1 text-[11px] text-[var(--text-muted)]">This embed plays directly via Spotify. <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 underline underline-offset-2">Open Spotify <ExternalLink className="h-3 w-3" /></a></p>
+        <p className="mt-2 flex flex-wrap items-center gap-1 text-[11px] text-[var(--text-muted)]">This embed plays directly via Spotify.{primary && " Press Play if your browser blocks autoplay."} <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 underline underline-offset-2">Open Spotify <ExternalLink className="h-3 w-3" /></a></p>
       </div>}
     </section>
   );

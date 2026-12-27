@@ -271,6 +271,7 @@ function AdminStudio() {
   const [notice, setNotice] = useState<{ text: string; kind: NoticeKind } | null>(null);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [instantTitle, setInstantTitle] = useState("");
+  const [instantSpotifyUrl, setInstantSpotifyUrl] = useState("");
   const [instantMode, setInstantMode] = useState<"live" | "premiere">("live");
   const [instantAllowDownload, setInstantAllowDownload] = useState(false);
   const [goingLive, setGoingLive] = useState(false);
@@ -326,6 +327,7 @@ function AdminStudio() {
     try {
       const result = await goLiveNow({
         title: instantTitle.trim() || undefined,
+        spotifyUrl: instantSpotifyUrl.trim() || undefined,
         broadcastMode: instantMode,
         allowDownload: instantAllowDownload,
         overrideActive,
@@ -334,6 +336,7 @@ function AdminStudio() {
       setSelectedCode(result.code);
       pendingLiveCodeRef.current = result.code;
       setInstantTitle("");
+      setInstantSpotifyUrl("");
       showNotice(
         myStation
           ? `${instantMode === "premiere" ? "Premiere" : "Live"} started on /${myStation.slug} (code /${result.code})`
@@ -584,6 +587,10 @@ function AdminStudio() {
                           if (e.key === "Enter") void handleGoLiveNow();
                         }}
                       />
+                    </div>
+                    <div className="min-w-0 flex-1 sm:w-60 sm:flex-none">
+                      <label className={LABEL_CLASS} htmlFor="instant-spotify-url">Spotify Link (optional)</label>
+                      <input id="instant-spotify-url" type="url" className={INPUT_CLASS} value={instantSpotifyUrl} onChange={(event) => setInstantSpotifyUrl(event.target.value)} placeholder="https://open.spotify.com/…" />
                     </div>
                     <button
                       type="button"
@@ -964,6 +971,8 @@ function CreateBroadcastForm({
   const createBroadcast = useMutation(api.broadcasts.create);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [spotifyUrl, setSpotifyUrl] = useState("");
+  const [autoStart, setAutoStart] = useState<boolean | undefined>(undefined);
   const [customCode, setCustomCode] = useState("");
   const [scheduledLocal, setScheduledLocal] = useState(() =>
     toDatetimeLocalValue(Date.now() + 60 * 60 * 1000),
@@ -1009,6 +1018,8 @@ function CreateBroadcastForm({
       const result = await createBroadcast({
         title: title.trim(),
         description: description.trim(),
+        spotifyUrl: spotifyUrl.trim() || undefined,
+        autoStart: autoStart ?? (broadcastMode === "premiere" || Boolean(spotifyUrl.trim())),
         customCode,
         scheduledFor,
         quality,
@@ -1024,6 +1035,8 @@ function CreateBroadcastForm({
       });
       setTitle("");
       setDescription("");
+      setSpotifyUrl("");
+      setAutoStart(undefined);
       setCustomCode("");
       setThumbnailUrl("");
       setThumbnailFile(null);
@@ -1133,6 +1146,10 @@ function CreateBroadcastForm({
           />
         </div>
         <div>
+          <label className={LABEL_CLASS} htmlFor="create-spotify-url">Spotify Link (optional source)</label>
+          <input id="create-spotify-url" type="url" className={INPUT_CLASS} value={spotifyUrl} onChange={(event) => setSpotifyUrl(event.target.value)} placeholder="https://open.spotify.com/track/…" />
+        </div>
+        <div>
           <label className={LABEL_CLASS} htmlFor="create-schedule">
             Scheduled Date &amp; Time
           </label>
@@ -1144,6 +1161,7 @@ function CreateBroadcastForm({
             onChange={(e) => setScheduledLocal(e.target.value)}
           />
         </div>
+        <label className="flex items-center gap-2 text-xs text-[#C2CBC7]"><input type="checkbox" checked={autoStart ?? (broadcastMode === "premiere" || Boolean(spotifyUrl.trim()))} onChange={(event) => setAutoStart(event.target.checked)} className="accent-[#3B3BF5]" /> Auto-start at scheduled time (default on for Premieres and Spotify events)</label>
 
         <ThumbnailPicker
           previewUrl={filePreview || thumbnailUrl.trim() || null}
@@ -1478,11 +1496,25 @@ function StationLinkCard({
   onNotice: (message: string, kind?: NoticeKind) => void;
 }) {
   const claimStation = useMutation(api.stations.claimStation);
+  const createServiceEvent = useMutation(api.broadcasts.create);
   const [slugInput, setSlugInput] = useState("");
   const [displayName, setDisplayName] = useState("");
+  const [about, setAbout] = useState(station?.about ?? "");
+  const [recurringServices, setRecurringServices] = useState<NonNullable<Doc<"stations">["recurringServices"]>>(station?.recurringServices ?? []);
+  const [serviceTitle, setServiceTitle] = useState("");
+  const [serviceDay, setServiceDay] = useState(0);
+  const [serviceTime, setServiceTime] = useState("10:00");
+  const [serviceDescription, setServiceDescription] = useState("");
+  const [serviceMode, setServiceMode] = useState<"live" | "premiere">("live");
   const [spotifyUrl, setSpotifyUrl] = useState(station?.spotifyUrl ?? "");
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!station) return;
+    setAbout(station.about ?? "");
+    setRecurringServices(station.recurringServices ?? []);
+  }, [station?._id]);
 
   const effectiveSlug = (slugInput || station?.slug || "").trim().toLowerCase();
   const effectiveName = displayName || station?.displayName || defaultDisplayName;
@@ -1503,6 +1535,8 @@ function StationLinkCard({
       await claimStation({
         slug: effectiveSlug,
         displayName: effectiveName.trim() || undefined,
+        about,
+        recurringServices,
         spotifyUrl: spotifyUrl.trim(),
       });
       setSlugInput("");
@@ -1563,6 +1597,8 @@ function StationLinkCard({
               onChange={(e) => setDisplayName(e.target.value)}
               placeholder="My Radio Station"
             />
+            <label className={`${LABEL_CLASS} mt-2`} htmlFor="station-about">About</label>
+            <textarea id="station-about" rows={2} maxLength={500} className={INPUT_CLASS} value={about} onChange={(event) => setAbout(event.target.value)} placeholder="A short note about your station" />
           </div>
           <div className="min-w-[180px]">
             <label className={LABEL_CLASS} htmlFor="station-slug">
@@ -1593,6 +1629,18 @@ function StationLinkCard({
           <div data-tour="spotify-link" className="min-w-[220px] flex-1">
             <label className={LABEL_CLASS} htmlFor="station-spotify-url">Station Spotify Embed</label>
             <input id="station-spotify-url" type="url" className={INPUT_CLASS} value={spotifyUrl} onChange={e => setSpotifyUrl(e.target.value)} placeholder="https://open.spotify.com/playlist/…" />
+          </div>
+          <div className="w-full rounded-lg border border-[#2A302D] bg-[#0D0F0E]/60 p-3">
+            <h3 className="text-xs font-semibold text-white">Default / Recurring Services</h3>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+              <input aria-label="Recurring service title" value={serviceTitle} onChange={(event) => setServiceTitle(event.target.value)} placeholder="Service title" className="rounded-lg border border-[#2A302D] bg-[#121514] px-2.5 py-2 text-xs text-white" />
+              <select aria-label="Recurring service day" value={serviceDay} onChange={(event) => setServiceDay(Number(event.target.value))} className="rounded-lg border border-[#2A302D] bg-[#121514] px-2.5 py-2 text-xs text-white">{["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map((day, index) => <option key={day} value={index}>{day}</option>)}</select>
+              <input aria-label="Recurring service time" type="time" value={serviceTime} onChange={(event) => setServiceTime(event.target.value)} className="rounded-lg border border-[#2A302D] bg-[#121514] px-2.5 py-2 text-xs text-white" />
+              <input aria-label="Recurring service description" value={serviceDescription} onChange={(event) => setServiceDescription(event.target.value)} placeholder="Description" className="rounded-lg border border-[#2A302D] bg-[#121514] px-2.5 py-2 text-xs text-white" />
+              <select aria-label="Recurring service mode" value={serviceMode} onChange={(event) => setServiceMode(event.target.value as "live" | "premiere")} className="rounded-lg border border-[#2A302D] bg-[#121514] px-2.5 py-2 text-xs text-white"><option value="live">Live</option><option value="premiere">Premiere</option></select>
+            </div>
+            <button type="button" onClick={() => { if (!serviceTitle.trim()) return; setRecurringServices((current) => [...current, { title: serviceTitle.trim(), dayOfWeek: serviceDay, time: serviceTime, description: serviceDescription.trim(), defaultMode: serviceMode }]); setServiceTitle(""); setServiceDescription(""); }} className={SECONDARY_BUTTON + " mt-2"}>Add service</button>
+            {recurringServices.map((service, index) => <div key={`${service.title}-${index}`} className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[#C2CBC7]"><span className="min-w-0 flex-1">{service.title} · {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][service.dayOfWeek]} {service.time} · {service.defaultMode}</span><button type="button" onClick={async () => { const [hours, minutes] = service.time.split(":").map(Number); const scheduledFor = new Date(); scheduledFor.setHours(hours, minutes, 0, 0); let daysAhead = (service.dayOfWeek - scheduledFor.getDay() + 7) % 7; if (daysAhead === 0 && scheduledFor.getTime() <= Date.now()) daysAhead = 7; scheduledFor.setDate(scheduledFor.getDate() + daysAhead); try { const event = await createServiceEvent({ title: service.title, description: service.description, scheduledFor: scheduledFor.getTime(), quality: "standard", broadcastMode: service.defaultMode, stationId: station?._id }); onNotice(`Created next event /${event.code}`, "success"); } catch (error) { onNotice((error as Error).message, "error"); } }} className="rounded-md border border-[#2A302D] px-2 py-1">Create Next Event</button><button type="button" onClick={() => setRecurringServices((current) => current.filter((_, i) => i !== index))} className="rounded-md border border-[#2A302D] px-2 py-1 text-red-300">Remove</button></div>)}
           </div>
           <button
             type="submit"

@@ -148,6 +148,7 @@ function BroadcastContent({ code }: Props) {
   }
 
   const stationSlug = (broadcast as typeof broadcast & { stationSlug?: string }).stationSlug;
+  const stationName = (broadcast as typeof broadcast & { stationName?: string }).stationName ?? "WebRadio";
 
   const isPrivateLive =
     broadcast.status === "live" && broadcast.liveVisibility === "private";
@@ -172,6 +173,8 @@ function BroadcastContent({ code }: Props) {
       loop={fallbackPlaylist!.loop}
       startedAt={fallbackPlaylist!.startedAt}
       totalDurationMs={fallbackPlaylist!.totalDurationMs}
+      serverTimestamp={fallbackPlaylist!.serverNow}
+      artist={stationName}
     />
   ) : null;
   const hasReplayAudio =
@@ -259,7 +262,7 @@ function BroadcastContent({ code }: Props) {
         />
 
         <AnnouncementBanner message={broadcast.announcement} durationMode={broadcast.announcementDurationMode} durationMs={broadcast.announcementDurationMs} scope={broadcast.announcementScope} />
-        <div data-tour="spotify-embed"><SpotifyEmbed url={broadcast.spotifyUrl} /></div>
+        <div data-tour="spotify-embed"><SpotifyEmbed url={broadcast.spotifyUrl} defaultOpen={broadcast.status === "live" && Boolean(broadcast.spotifyUrl)} primary={broadcast.status === "live" && Boolean(broadcast.spotifyUrl)} /></div>
         <SiteTip id="listener-player" tourTarget="auto-roll-tip">No refresh needed—live events and premieres start automatically here.</SiteTip>
 
         {/* Lifecycle state */}
@@ -292,13 +295,15 @@ function BroadcastContent({ code }: Props) {
 
         {broadcast.status === "live" && (
           <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
-            <LiveAudioPlayer
+            {!broadcast.spotifyUrl && <LiveAudioPlayer
               code={broadcast.code}
               roomName={broadcast.liveRoomName}
               broadcastQuality={broadcast.quality as Quality}
               broadcastMode={broadcast.broadcastMode ?? "live"}
               thumbnailUrl={thumbnailUrl}
-            />
+              title={broadcast.title}
+              artist={stationName}
+            />}
             <CommunityPanel broadcastId={broadcast._id} status={broadcast.status} />
           </div>
         )}

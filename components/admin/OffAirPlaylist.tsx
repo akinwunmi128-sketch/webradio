@@ -77,6 +77,8 @@ export default function OffAirPlaylist({ broadcast, onNotice }: Props) {
 
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [uploadTotal, setUploadTotal] = useState(0);
+  const [uploadedCount, setUploadedCount] = useState(0);
   const [uploadLabel, setUploadLabel] = useState("");
   const [reordering, setReordering] = useState(false);
   const [playlistName, setPlaylistName] = useState("Overnight playlist");
@@ -101,10 +103,13 @@ export default function OffAirPlaylist({ broadcast, onNotice }: Props) {
     const files = Array.from(event.target.files ?? []).filter(file => file.type.startsWith("audio/") || /\.(mp3|wav|m4a|ogg|aac|flac)$/i.test(file.name));
     event.target.value = "";
     if (!files.length) return;
+    setUploadTotal(files.length);
+    setUploadedCount(0);
     setUploading(true);
     try {
       const id = playlistId ?? await createPlaylist({ code: broadcast.code, name: playlistName });
       setPlaylistId(id);
+      let completed = 0;
       for (const file of files) {
         if (file.size > MAX_FILE_BYTES) { onNotice(`${file.name} exceeds the 512 MB per-track limit`, "error"); continue; }
         setUploadLabel(file.webkitRelativePath || file.name);
@@ -112,6 +117,8 @@ export default function OffAirPlaylist({ broadcast, onNotice }: Props) {
         const uploadUrl = await generateUploadUrl();
         const storageId = await uploadWithProgress(uploadUrl, file, setProgress);
         await addPlaylistTrack({ playlistId: id, storageId: storageId as Id<"_storage">, name: file.webkitRelativePath || file.name.replace(/\.[^.]+$/, ""), durationMs: await getDurationMs(file) });
+        completed += 1;
+        setUploadedCount(completed);
       }
       onNotice(`${files.length} audio file${files.length === 1 ? "" : "s"} added to ${playlistName}`, "success");
     } catch (error) { onNotice(`Playlist upload failed: ${(error as Error).message}`, "error"); }
@@ -144,6 +151,8 @@ export default function OffAirPlaylist({ broadcast, onNotice }: Props) {
     event.target.value = "";
     if (files.length === 0) return;
 
+    setUploadTotal(files.length);
+    setUploadedCount(0);
     setUploading(true);
     let uploaded = 0;
     try {
@@ -162,6 +171,7 @@ export default function OffAirPlaylist({ broadcast, onNotice }: Props) {
           name: file.name.replace(/\.[^.]+$/, ""),
         });
         uploaded += 1;
+        setUploadedCount(uploaded);
       }
       if (uploaded > 0) {
         onNotice(`${uploaded} off-air track${uploaded > 1 ? "s" : ""} uploaded`, "success");
@@ -313,12 +323,7 @@ export default function OffAirPlaylist({ broadcast, onNotice }: Props) {
         />
       </label>
       {uploading && (
-        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#1B201E]">
-          <div
-            className="h-full rounded-full bg-gradient-to-r from-[#0A08AB] to-[#6E6EFF] transition-[width] duration-150"
-            style={{ width: `${progress}%` }}
-          />
-        </div>
+        <div className="mt-2 space-y-1.5"><p className="text-[11px] text-[#A6AFAB]">{uploadedCount} of {uploadTotal} uploaded • {Math.max(0, uploadTotal - uploadedCount)} remaining · {uploadLabel} · {progress}%</p><div className="h-1.5 w-full overflow-hidden rounded-full bg-[#1B201E]"><div className="h-full rounded-full bg-gradient-to-r from-[#0A08AB] to-[#6E6EFF] transition-[width] duration-150" style={{ width: `${uploadTotal ? ((uploadedCount + progress / 100) / uploadTotal) * 100 : 0}%` }} /></div></div>
       )}
 
       <section data-tour="overnight-playlists" className="mt-5 space-y-3 rounded-xl border border-[#3B3BF5]/40 bg-[#0A08AB]/[0.06] p-4">
@@ -342,7 +347,8 @@ export default function OffAirPlaylist({ broadcast, onNotice }: Props) {
         {selectedPlaylist && <>
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={() => void startPlaylist()} className={SECONDARY_BUTTON}><Radio className="h-3.5 w-3.5" /> Start now</button>
-            <button type="button" disabled={selectedPlaylist.tracks.length === 0} onClick={() => void setFallbackPlaylist()} className={SECONDARY_BUTTON + " disabled:opacity-40"}>Use whole folder as Off-Air Fallback</button>
+            {playlist?.fallbackPlaylistId === selectedPlaylist._id && <span className="rounded-full border border-[#3B3BF5]/60 bg-[#0A08AB]/25 px-2.5 py-1 text-[10px] font-semibold text-white">Set for Off-Air / Fallback</span>}
+            <button type="button" disabled={selectedPlaylist.tracks.length === 0} onClick={() => void setFallbackPlaylist()} className={SECONDARY_BUTTON + " disabled:opacity-40"}>{playlist?.fallbackPlaylistId === selectedPlaylist._id ? "Off-Air Fallback Active" : "Use whole folder as Off-Air Fallback"}</button>
             <label className="inline-flex items-center gap-1.5 rounded-lg border border-[#2A302D] px-2.5 py-2 text-xs text-[#C2CBC7]"><input type="checkbox" checked={selectedPlaylist.loop} onChange={e => void updatePlaylistPlayback({ playlistId: selectedPlaylist._id, loop: e.target.checked })} className="accent-[#3B3BF5]" /> Loop</label>
             <label className="inline-flex items-center gap-1.5 rounded-lg border border-[#2A302D] px-2.5 py-2 text-xs text-[#C2CBC7]"><input type="checkbox" checked={selectedPlaylist.shuffle} onChange={e => void updatePlaylistPlayback({ playlistId: selectedPlaylist._id, shuffle: e.target.checked })} className="accent-[#3B3BF5]" /> Shuffle</label>
           </div>
@@ -353,7 +359,10 @@ export default function OffAirPlaylist({ broadcast, onNotice }: Props) {
             <button type="button" onClick={() => void startPlaylist(true)} className={SECONDARY_BUTTON}><Clock3 className="h-3.5 w-3.5" /> Schedule start</button>
             <span className="text-[11px] text-[#7F8B86]">{Math.round(selectedPlaylist.totalDurationMs / 60000)} min · server-clock synced</span>
           </div>
-          {selectedPlaylist.tracks.map(track => <div key={track.id} className="flex items-center gap-2 border-t border-[#242A27] pt-2 text-xs text-[#C2CBC7]"><span className="min-w-0 flex-1 truncate">{track.name}</span><span className="font-mono text-[#7F8B86]">{Math.round(track.durationMs / 1000)}s</span><button type="button" onClick={() => void setFallbackPlaylist(track.id)} className="rounded-md border border-[#2A302D] px-2 py-1 text-[10px] hover:border-[#3B3BF5]">Use track as fallback</button></div>)}
+          {selectedPlaylist.tracks.map(track => {
+            const activeFallback = playlist?.fallbackStorageId === track.id;
+            return <div key={track.id} className="flex flex-wrap items-center gap-2 border-t border-[#242A27] pt-2 text-xs text-[#C2CBC7]"><span className="min-w-0 flex-1 truncate">{track.name}</span>{activeFallback && <span className="rounded-full border border-[#3B3BF5]/60 bg-[#0A08AB]/25 px-2 py-1 text-[10px] font-semibold text-white">Set for Off-Air / Fallback</span>}<span className="font-mono text-[#7F8B86]">{Math.round(track.durationMs / 1000)}s</span><button type="button" onClick={() => void setFallbackPlaylist(track.id)} className="rounded-md border border-[#2A302D] px-2 py-1 text-[10px] hover:border-[#3B3BF5]">{activeFallback ? "Off-Air Fallback Active" : "Use track as fallback"}</button></div>;
+          })}
         </>}
       </section>
 

@@ -1031,7 +1031,7 @@ const AudioStudio = forwardRef<AudioStudioHandle, Props>(function AudioStudio(
           </div>
           <div data-tour="system-audio" className="mt-4 rounded-lg border border-[#2A302D] bg-[#121514] p-3">
             <button type="button" onClick={() => void toggleSystemAudio()} className={SECONDARY_BUTTON + " w-full justify-center"}>
-              <Radio className="h-4 w-4" /> {systemAudioEnabled ? "Stop Tab / Desktop Audio" : "Share System / Tab Audio (Spotify, etc.)"}
+              <Radio className="h-4 w-4" /> {systemAudioEnabled ? "Stop Tab / Desktop Audio" : "Share Tab Audio (Sync Live)"}
             </button>
             <p className="mt-2 text-[11px] leading-relaxed text-[#7F8B86]">Choose a browser tab or desktop source and enable its audio checkbox. Only audio enters the processed LiveKit mix; captured video is discarded.</p>
           </div>

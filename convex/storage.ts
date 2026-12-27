@@ -317,6 +317,9 @@ export const getFallbackPlaylist = query({
     loop?: boolean;
     startedAt?: number | null;
     totalDurationMs?: number;
+    fallbackPlaylistId?: Id<"playlists">;
+    fallbackStorageId?: Id<"_storage">;
+    serverNow: number;
   }> => {
     let playlist: Doc<"stations">["fallbackPlaylist"] | undefined;
     let enabled = false;
@@ -339,11 +342,12 @@ export const getFallbackPlaylist = query({
         .query("broadcasts")
         .withIndex("by_code", (q) => q.eq("code", args.code!))
         .first();
-      playlist = broadcast?.fallbackPlaylist;
-      enabled = broadcast?.fallbackEnabled === true;
-      shuffle = broadcast?.fallbackShuffle === true;
-      playlistId = broadcast?.offAirFallbackPlaylistId;
-      storageId = broadcast?.offAirFallbackStorageId;
+      const station = broadcast?.stationId ? await ctx.db.get(broadcast.stationId) : null;
+      playlist = station?.fallbackPlaylist ?? broadcast?.fallbackPlaylist;
+      enabled = (station?.fallbackEnabled ?? broadcast?.fallbackEnabled) === true;
+      shuffle = (station?.fallbackShuffle ?? broadcast?.fallbackShuffle) === true;
+      playlistId = station?.offAirFallbackPlaylistId ?? broadcast?.offAirFallbackPlaylistId;
+      storageId = station?.offAirFallbackStorageId ?? broadcast?.offAirFallbackStorageId;
     }
 
     if (playlistId) {
@@ -358,6 +362,9 @@ export const getFallbackPlaylist = query({
         loop: storageId ? true : (saved?.loop ?? true),
         startedAt: saved?.startedAt ?? null,
         totalDurationMs: storageId ? (savedTracks[0]?.durationMs ?? 0) : (saved?.totalDurationMs ?? 0),
+        fallbackPlaylistId: playlistId,
+        fallbackStorageId: storageId,
+        serverNow: Date.now(),
       };
     }
 
@@ -373,6 +380,7 @@ export const getFallbackPlaylist = query({
       enabled,
       shuffle,
       loop: true,
+      serverNow: Date.now(),
     };
   },
 });

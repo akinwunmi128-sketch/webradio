@@ -106,6 +106,8 @@ export const claimStation = mutation({
     slug: v.string(),
     displayName: v.optional(v.string()),
     bio: v.optional(v.string()),
+    about: v.optional(v.string()),
+    recurringServices: v.optional(v.array(v.object({ title: v.string(), dayOfWeek: v.number(), time: v.string(), description: v.string(), defaultMode: v.union(v.literal("live"), v.literal("premiere")) }))),
     spotifyUrl: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
@@ -134,7 +136,7 @@ export const claimStation = mutation({
     const now = Date.now();
 
     if (mine) {
-      await ctx.db.patch(mine._id, { slug, displayName, bio, ...(args.spotifyUrl !== undefined ? { spotifyUrl: args.spotifyUrl.trim() || undefined } : {}), updatedAt: now });
+      await ctx.db.patch(mine._id, { slug, displayName, bio, about: args.about?.trim() || undefined, recurringServices: args.recurringServices ?? mine.recurringServices, ...(args.spotifyUrl !== undefined ? { spotifyUrl: args.spotifyUrl.trim() || undefined } : {}), updatedAt: now });
       // Keep all of this broadcaster's broadcasts linked to the station.
       const owned = await ctx.db
         .query("broadcasts")
@@ -153,6 +155,8 @@ export const claimStation = mutation({
       slug,
       displayName,
       bio,
+      about: args.about?.trim() || undefined,
+      recurringServices: args.recurringServices ?? [],
       ...(args.spotifyUrl !== undefined ? { spotifyUrl: args.spotifyUrl.trim() || undefined } : {}),
       createdAt: now,
       updatedAt: now,
@@ -175,6 +179,8 @@ export const updateProfile = mutation({
   args: {
     displayName: v.optional(v.string()),
     bio: v.optional(v.string()),
+    about: v.optional(v.string()),
+    recurringServices: v.optional(v.array(v.object({ title: v.string(), dayOfWeek: v.number(), time: v.string(), description: v.string(), defaultMode: v.union(v.literal("live"), v.literal("premiere")) }))),
     spotifyUrl: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
@@ -189,6 +195,8 @@ export const updateProfile = mutation({
     await ctx.db.patch(station._id, {
       displayName: args.displayName?.trim() || station.displayName,
       bio: args.bio?.trim() || undefined,
+      about: args.about?.trim() || undefined,
+      recurringServices: args.recurringServices ?? station.recurringServices,
       spotifyUrl: args.spotifyUrl !== undefined ? args.spotifyUrl.trim() || undefined : station.spotifyUrl,
       updatedAt: Date.now(),
     });
@@ -263,6 +271,18 @@ export const getStationPage = query({
           b.broadcastMode === "premiere" &&
           b.scheduledFor > now,
       ) ?? null;
+    const upcoming = publicBroadcasts
+      .filter((b) => b.status === "scheduled" && b.scheduledFor > now)
+      .sort((a, b) => a.scheduledFor - b.scheduledFor)
+      .map((b) => ({
+        title: b.title,
+        description: b.description,
+        thumbnailUrl: b.thumbnailUrl ?? null,
+        code: b.code,
+        scheduledFor: b.scheduledFor,
+        mode: b.broadcastMode ?? "live",
+        isPremiere: b.broadcastMode === "premiere",
+      }));
 
     const tracks = [...(station.fallbackPlaylist ?? [])]
       .sort((a, b) => a.order - b.order)
@@ -273,10 +293,13 @@ export const getStationPage = query({
       }));
 
     return {
+      serverNow: now,
       station: {
         slug: station.slug,
         displayName: station.displayName,
         bio: station.bio ?? null,
+        about: station.about ?? null,
+        recurringServices: station.recurringServices ?? [],
         spotifyUrl: station.spotifyUrl ?? null,
         announcement: station.announcement ?? null,
         announcementDurationMode: station.announcementDurationMode ?? "permanent",
@@ -325,6 +348,7 @@ export const getStationPage = query({
             scheduledFor: upcomingPremiere.scheduledFor,
           }
         : null,
+      upcoming,
       playlist: {
         tracks,
         enabled: station.fallbackEnabled === true,

@@ -35,6 +35,8 @@ type Props = {
   broadcastQuality: Quality;
   broadcastMode?: "live" | "premiere";
   thumbnailUrl?: string | null;
+  title?: string;
+  artist?: string;
 };
 
 export default function LiveAudioPlayer({
@@ -43,6 +45,8 @@ export default function LiveAudioPlayer({
   broadcastQuality,
   broadcastMode = "live",
   thumbnailUrl,
+  title = "Live WebRadio",
+  artist = "WebRadio",
 }: Props) {
   const [status, setStatus] = useState<"connecting" | "ready" | "error">(
     "connecting",
@@ -68,6 +72,18 @@ export default function LiveAudioPlayer({
     if (audioRef.current) audioRef.current.volume = volume;
     trackRef.current?.setVolume(volume);
   }, [volume]);
+
+  useEffect(() => {
+    if (!("mediaSession" in navigator)) return;
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title,
+      artist,
+      artwork: [{ src: thumbnailUrl || "/favicon.ico" }],
+    });
+    for (const action of ["seekbackward", "seekforward"] as const) {
+      try { navigator.mediaSession.setActionHandler(action, null); } catch {}
+    }
+  }, [title, artist, thumbnailUrl]);
 
   useEffect(() => {
     qualityPrefRef.current = qualityPref;

@@ -2,9 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Download, Pause, Play, Sparkles, Volume2, VolumeX } from "lucide-react";
-import { PLAYBACK_SPEEDS, PRIMARY_BUTTON } from "@/lib/admin-constants";
+import { PRIMARY_BUTTON } from "@/lib/admin-constants";
 import { formatClock } from "@/lib/listener-utils";
-import { SiteTip } from "@/components/SiteTips";
 
 type Props = {
   streamUrl: string;
@@ -13,6 +12,9 @@ type Props = {
   loop?: boolean;
   allowDownload?: boolean;
   downloadUrl?: string | null;
+  artist?: string;
+  thumbnailUrl?: string | null;
+  serverTimestamp?: number;
 };
 
 export default function PremiereSyncPlayer({
@@ -22,23 +24,34 @@ export default function PremiereSyncPlayer({
   loop = false,
   allowDownload = false,
   downloadUrl,
+  artist = "WebRadio",
+  thumbnailUrl,
+  serverTimestamp,
 }: Props) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [volume, setVolume] = useState(0.9);
-  const [speed, setSpeed] = useState<number>(1);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [ended, setEnded] = useState(false);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const clockOffsetRef = useRef((serverTimestamp ?? Date.now()) - Date.now());
+
+  useEffect(() => {
+    clockOffsetRef.current = (serverTimestamp ?? Date.now()) - Date.now();
+  }, [serverTimestamp]);
 
   useEffect(() => {
     if (audioRef.current) audioRef.current.volume = volume;
   }, [volume]);
 
   useEffect(() => {
-    if (audioRef.current) audioRef.current.playbackRate = speed;
-  }, [speed]);
+    if (!("mediaSession" in navigator)) return;
+    navigator.mediaSession.metadata = new MediaMetadata({ title, artist, artwork: [{ src: thumbnailUrl || "/favicon.ico" }] });
+    for (const action of ["seekbackward", "seekforward"] as const) {
+      try { navigator.mediaSession.setActionHandler(action, null); } catch {}
+    }
+  }, [title, artist, thumbnailUrl]);
 
   useEffect(() => {
     if (audioRef.current) audioRef.current.loop = loop;
@@ -47,7 +60,8 @@ export default function PremiereSyncPlayer({
   const syncToLiveOffset = () => {
     const audio = audioRef.current;
     if (!audio || !startedAt) return;
-    let elapsedSec = Math.max(0, (Date.now() - startedAt) / 1000);
+    audio.playbackRate = 1;
+    let elapsedSec = Math.max(0, (Date.now() + clockOffsetRef.current - startedAt) / 1000);
     if (Number.isFinite(audio.duration) && audio.duration > 0) {
       if (loop) elapsedSec %= audio.duration;
       if (elapsedSec >= audio.duration) {
@@ -116,7 +130,16 @@ export default function PremiereSyncPlayer({
             .then(() => setAutoplayBlocked(false))
             .catch(() => setAutoplayBlocked(true));
         }}
-        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime || 0)}
+        onTimeUpdate={(e) => {
+          const audio = e.currentTarget;
+          audio.playbackRate = 1;
+          setCurrentTime(audio.currentTime || 0);
+          if (startedAt && Number.isFinite(audio.duration) && audio.duration > 0) {
+            let expected = Math.max(0, (Date.now() + clockOffsetRef.current - startedAt) / 1000);
+            if (loop) expected %= audio.duration;
+            if (Math.abs(audio.currentTime - expected) > 2) audio.currentTime = expected;
+          }
+        }}
         onPlay={() => {
           setPlaying(true);
           setEnded(false);
@@ -171,25 +194,6 @@ export default function PremiereSyncPlayer({
             className="w-full accent-[#3B3BF5]"
           />
         </div>
-
-        <div data-tour="playback-speed" className="flex items-center gap-1 rounded-lg border border-[#2A302D] bg-[#0D0F0E] p-1">
-          {PLAYBACK_SPEEDS.map((value) => (
-            <button
-              key={value}
-              type="button"
-              onClick={() => setSpeed(value)}
-              className={`rounded-md px-2 py-1 font-mono text-[11px] font-semibold transition ${
-                speed === value
-                  ? "bg-[#0A08AB] text-white"
-                  : "text-[#9BA5A0] hover:text-white"
-              }`}
-              aria-pressed={speed === value}
-            >
-              {value}x
-            </button>
-          ))}
-        </div>
-        <SiteTip id="listener-speed">Speed controls work for Premieres and Off-Air music (disabled during live broadcasts).</SiteTip>
 
         {allowDownload && downloadUrl && (
           <a href={downloadUrl} download className={PRIMARY_BUTTON}>

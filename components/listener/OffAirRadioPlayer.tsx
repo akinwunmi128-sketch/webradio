@@ -27,6 +27,8 @@ type Props = {
   loop?: boolean;
   startedAt?: number | null;
   totalDurationMs?: number;
+  serverTimestamp?: number;
+  artist?: string;
 };
 
 function nextShuffleIndex(current: number, count: number): number {
@@ -35,7 +37,7 @@ function nextShuffleIndex(current: number, count: number): number {
   return next === current ? (next + 1) % count : next;
 }
 
-export default function OffAirRadioPlayer({ tracks, shuffle, loop = true, startedAt, totalDurationMs = 0 }: Props) {
+export default function OffAirRadioPlayer({ tracks, shuffle, loop = true, startedAt, totalDurationMs = 0, serverTimestamp, artist = "WebRadio" }: Props) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [index, setIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -47,6 +49,7 @@ export default function OffAirRadioPlayer({ tracks, shuffle, loop = true, starte
   const [serverNow, setServerNow] = useState(() => Date.now());
   const pendingSeekRef = useRef<number | null>(null);
   const syncedTrackRef = useRef<string | null>(null);
+  const clockOffsetRef = useRef((serverTimestamp ?? Date.now()) - Date.now());
 
   const safeIndex = tracks.length === 0 ? 0 : Math.min(index, tracks.length - 1);
   const currentTrack = tracks[safeIndex];
@@ -57,10 +60,23 @@ export default function OffAirRadioPlayer({ tracks, shuffle, loop = true, starte
   const synchronized = startedAt !== undefined && startedAt !== null && totalDurationMs > 0 && tracks.every(track => (track.durationMs ?? 0) > 0);
 
   useEffect(() => {
+    clockOffsetRef.current = (serverTimestamp ?? Date.now()) - Date.now();
+    setServerNow(Date.now() + clockOffsetRef.current);
+  }, [serverTimestamp]);
+
+  useEffect(() => {
     if (startedAt == null) return;
-    const timer = window.setInterval(() => setServerNow(Date.now()), 1000);
+    const timer = window.setInterval(() => setServerNow(Date.now() + clockOffsetRef.current), 1000);
     return () => window.clearInterval(timer);
   }, [startedAt]);
+
+  useEffect(() => {
+    if (!("mediaSession" in navigator)) return;
+    navigator.mediaSession.metadata = new MediaMetadata({ title: currentTrack?.name ?? "Off-Air Radio", artist, artwork: [{ src: "/favicon.ico" }] });
+    for (const action of ["seekbackward", "seekforward"] as const) {
+      try { navigator.mediaSession.setActionHandler(action, null); } catch {}
+    }
+  }, [artist, currentTrack?.name]);
 
   useEffect(() => {
     if (!synchronized || startedAt == null) return;
@@ -85,7 +101,10 @@ export default function OffAirRadioPlayer({ tracks, shuffle, loop = true, starte
       pendingSeekRef.current = targetOffset / 1000;
       if (targetIndex !== safeIndex) setIndex(targetIndex);
       else if (audioRef.current?.readyState && audioRef.current.readyState >= 1) audioRef.current.currentTime = targetOffset / 1000;
+    } else if (targetIndex === safeIndex && audioRef.current?.readyState && audioRef.current.readyState >= 1 && Math.abs(audioRef.current.currentTime - targetOffset / 1000) > 2) {
+      audioRef.current.currentTime = targetOffset / 1000;
     }
+    if (audioRef.current) audioRef.current.playbackRate = 1;
     if (!loop && elapsed >= totalDurationMs) audioRef.current?.pause();
   }, [serverNow, startedAt, synchronized, totalDurationMs, tracks, safeIndex, loop]);
 
@@ -105,8 +124,8 @@ export default function OffAirRadioPlayer({ tracks, shuffle, loop = true, starte
   }, [volume]);
 
   useEffect(() => {
-    if (audioRef.current) audioRef.current.playbackRate = speed;
-  }, [speed, streamUrl]);
+    if (audioRef.current) audioRef.current.playbackRate = synchronized ? 1 : speed;
+  }, [speed, streamUrl, synchronized]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -127,6 +146,7 @@ export default function OffAirRadioPlayer({ tracks, shuffle, loop = true, starte
     if (!audio || !streamUrl) return;
     if (audio.paused) {
       try {
+        if (synchronized) setServerNow(Date.now() + clockOffsetRef.current);
         await audio.play();
         setAutoplayBlocked(false);
         setError("");
@@ -172,7 +192,10 @@ export default function OffAirRadioPlayer({ tracks, shuffle, loop = true, starte
           }
         }}
         onEnded={() => {
-          if (synchronized) return;
+          if (synchronized) {
+            setServerNow(Date.now() + clockOffsetRef.current);
+            return;
+          }
           if (!loop && safeIndex >= tracks.length - 1) return;
           if (loop && tracks.length === 1) {
             const audio = audioRef.current;
@@ -233,7 +256,7 @@ export default function OffAirRadioPlayer({ tracks, shuffle, loop = true, starte
         </div>
       )}
 
-      {autoplayBlocked && (
+      {autoplayBlocked && !synchronized && (
         <button
           type="button"
           onClick={() => void togglePlay()}
@@ -244,7 +267,7 @@ export default function OffAirRadioPlayer({ tracks, shuffle, loop = true, starte
       )}
 
       <div className="mt-5 flex flex-wrap items-center gap-3">
-        <button
+        {!synchronized && <button
           type="button"
           onClick={() => step(-1)}
           disabled={tracks.length <= 1}
@@ -252,7 +275,7 @@ export default function OffAirRadioPlayer({ tracks, shuffle, loop = true, starte
           className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#2A302D] bg-[#161A18] text-white transition hover:border-[#3B3BF5] disabled:opacity-40"
         >
           <SkipBack className="h-4 w-4" />
-        </button>
+        </button>}
         <button
           type="button"
           onClick={() => void togglePlay()}
@@ -261,7 +284,7 @@ export default function OffAirRadioPlayer({ tracks, shuffle, loop = true, starte
         >
           {playing ? <Pause className="h-5 w-5" /> : <Play className="h-5 w-5" />}
         </button>
-        <button
+        {!synchronized && <button
           type="button"
           onClick={() => step(1)}
           disabled={tracks.length <= 1}
@@ -269,7 +292,7 @@ export default function OffAirRadioPlayer({ tracks, shuffle, loop = true, starte
           className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#2A302D] bg-[#161A18] text-white transition hover:border-[#3B3BF5] disabled:opacity-40"
         >
           <SkipForward className="h-4 w-4" />
-        </button>
+        </button>}
 
         <div className="flex min-w-[150px] flex-1 items-center gap-2">
           {volume === 0 ? (
@@ -290,7 +313,7 @@ export default function OffAirRadioPlayer({ tracks, shuffle, loop = true, starte
         </div>
       </div>
 
-      <div data-tour="playback-speed" className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#242A27] pt-3">
+      {!synchronized && <div data-tour="playback-speed" className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#242A27] pt-3">
         <span className="text-[11px] uppercase tracking-wider text-[#7F8B86]">Speed</span>
         <div className="flex items-center gap-1 rounded-lg border border-[#2A302D] bg-[#0D0F0E] p-1">
           {PLAYBACK_SPEEDS.map((value) => (
@@ -309,7 +332,7 @@ export default function OffAirRadioPlayer({ tracks, shuffle, loop = true, starte
             </button>
           ))}
         </div>
-      </div>
+      </div>}
       <SiteTip id="listener-speed">Speed controls work for Off-Air music (and Premieres; disabled during live broadcasts).</SiteTip>
 
       {error && <p className="mt-3 text-xs text-red-400">{error}</p>}

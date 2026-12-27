@@ -32,6 +32,14 @@ export default defineSchema({
     slug: v.string(), // unique URL-safe slug, e.g. "daniels-radio"
     displayName: v.string(),
     bio: v.optional(v.string()),
+    about: v.optional(v.string()),
+    recurringServices: v.optional(v.array(v.object({
+      title: v.string(),
+      dayOfWeek: v.number(),
+      time: v.string(),
+      description: v.string(),
+      defaultMode: v.union(v.literal("live"), v.literal("premiere")),
+    }))),
     announcement: v.optional(v.string()),
     announcementDurationMode: v.optional(v.union(v.literal("permanent"), v.literal("temporary"))),
     announcementDurationMs: v.optional(v.number()),
@@ -55,6 +63,7 @@ export default defineSchema({
     title: v.string(),
     description: v.string(),
     scheduledFor: v.number(),
+    autoStart: v.optional(v.boolean()),
     status: v.union(
       v.literal("scheduled"),
       v.literal("queued"),
